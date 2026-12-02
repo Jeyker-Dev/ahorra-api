@@ -33,6 +33,10 @@ class GoalNameTaken(BusinessRuleError):  # noqa: N818
     """Raised when another non-deleted goal already uses the requested name."""
 
 
+class GoalKindImmutable(BusinessRuleError):  # noqa: N818
+    """Raised when attempting to change the kind of an existing goal."""
+
+
 class GoalDeleted(BusinessRuleError):  # noqa: N818
     """Raised when attempting to upsert a soft-deleted goal."""
 

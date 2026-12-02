@@ -182,26 +182,34 @@ async def test_goal_and_contribution_happy_paths_and_put_idempotency(
 
         created = await client.put(
             f"/goals/{goal_id}",
-            json={"name": "  Emergency  ", "target_usd": "100.00", "note": "  Rainy day  "},
+            json={
+                "name": "  Emergency  ",
+                "kind": "savings",
+                "target_usd": "100.00",
+                "note": "  Rainy day  ",
+            },
             headers=headers,
         )
         assert created.status_code == 201
         assert created.json()["name"] == "Emergency"
+        assert created.json()["kind"] == "savings"
         assert created.json()["progress"]["saved_usd"] == "0.00"
 
         retry = await client.put(
             f"/goals/{goal_id}",
-            json={"name": "Emergency", "target_usd": "100", "note": "Rainy day"},
+            json={"name": "Emergency", "kind": "savings", "target_usd": "100", "note": "Rainy day"},
             headers=headers,
         )
         assert retry.status_code == 200
         assert retry.json()["updated_at"] == created.json()["updated_at"]
 
-        await client.put(
+        investment_created = await client.put(
             f"/goals/{other_goal_id}",
-            json={"name": "Travel", "target_usd": "200.00"},
+            json={"name": "Travel", "kind": "investment", "target_usd": "200.00"},
             headers=headers,
         )
+        assert investment_created.status_code == 201
+        assert investment_created.json()["kind"] == "investment"
 
         assert (
             await client.put(
@@ -242,6 +250,7 @@ async def test_goal_and_contribution_happy_paths_and_put_idempotency(
 
         fetched = await client.get(f"/goals/{goal_id}", headers=headers)
         assert fetched.status_code == 200
+        assert fetched.json()["kind"] == "savings"
         prog = fetched.json()["progress"]
         assert prog["saved_usd"] == "50.00"
         assert prog["remaining_usd"] == "50.00"
@@ -296,7 +305,7 @@ async def test_deleted_goal_hides_goal_and_allows_name_reuse(migrated_db_url: st
         headers = await _create_auth_header(migrated_db_url, client, clock.current)
         await client.put(
             f"/goals/{first_id}",
-            json={"name": "Laptop", "target_usd": "800"},
+            json={"name": "Laptop", "kind": "savings", "target_usd": "800"},
             headers=headers,
         )
         deleted = await client.delete(f"/goals/{first_id}", headers=headers)
@@ -308,10 +317,11 @@ async def test_deleted_goal_hides_goal_and_allows_name_reuse(migrated_db_url: st
 
         reused = await client.put(
             f"/goals/{second_id}",
-            json={"name": "laptop", "target_usd": "900"},
+            json={"name": "laptop", "kind": "investment", "target_usd": "900"},
             headers=headers,
         )
         assert reused.status_code == 201
+        assert reused.json()["kind"] == "investment"
 
 
 async def test_list_goals_uses_single_aggregated_contributions_query(
@@ -331,7 +341,7 @@ async def test_list_goals_uses_single_aggregated_contributions_query(
         for idx, gid in enumerate(goal_ids):
             await client.put(
                 f"/goals/{gid}",
-                json={"name": f"Goal {idx}", "target_usd": "100"},
+                json={"name": f"Goal {idx}", "kind": "savings", "target_usd": "100"},
                 headers=headers,
             )
             await client.put(
@@ -383,7 +393,9 @@ async def test_goal_not_found_returns_404(migrated_db_url: str) -> None:
     ):
         headers = await _create_auth_header(migrated_db_url, client, clock.current)
         await client.put(
-            f"/goals/{goal_id}", json={"name": "Fund", "target_usd": "100"}, headers=headers
+            f"/goals/{goal_id}",
+            json={"name": "Fund", "kind": "savings", "target_usd": "100"},
+            headers=headers,
         )
         responses = [
             await client.get(f"/goals/{missing_id}", headers=headers),
@@ -421,15 +433,28 @@ async def test_goal_conflicts_return_409(migrated_db_url: str) -> None:
     ):
         headers = await _create_auth_header(migrated_db_url, client, clock.current)
         await client.put(
-            f"/goals/{g1}", json={"name": "Fund", "target_usd": "100"}, headers=headers
+            f"/goals/{g1}",
+            json={"name": "Fund", "kind": "savings", "target_usd": "100"},
+            headers=headers,
         )
         assert (
             await client.put(
                 f"/goals/{g2}",
-                json={"name": "fund", "target_usd": "100"},
+                json={"name": "fund", "kind": "savings", "target_usd": "100"},
                 headers=headers,
             )
         ).status_code == 409
+
+        # Changing kind on update -> 409 and stored kind stays unchanged
+        changed_kind = await client.put(
+            f"/goals/{g1}",
+            json={"name": "Fund", "kind": "investment", "target_usd": "100"},
+            headers=headers,
+        )
+        assert changed_kind.status_code == 409
+        fetched_g1 = await client.get(f"/goals/{g1}", headers=headers)
+        assert fetched_g1.status_code == 200
+        assert fetched_g1.json()["kind"] == "savings"
 
         # Missing rate -> 409
         assert (
@@ -491,14 +516,14 @@ async def test_goal_conflicts_return_409(migrated_db_url: str) -> None:
 
         await client.put(
             f"/goals/{g_deleted}",
-            json={"name": "Temp", "target_usd": "100"},
+            json={"name": "Temp", "kind": "savings", "target_usd": "100"},
             headers=headers,
         )
         await client.delete(f"/goals/{g_deleted}", headers=headers)
         assert (
             await client.put(
                 f"/goals/{g_deleted}",
-                json={"name": "Temp", "target_usd": "100"},
+                json={"name": "Temp", "kind": "savings", "target_usd": "100"},
                 headers=headers,
             )
         ).status_code == 409
@@ -516,24 +541,34 @@ async def test_goal_validation_errors_return_422(migrated_db_url: str) -> None:
         headers = await _create_auth_header(migrated_db_url, client, clock.current)
         await client.put(
             f"/goals/{goal_id}",
-            json={"name": "Fund", "target_usd": "100"},
+            json={"name": "Fund", "kind": "savings", "target_usd": "100"},
             headers=headers,
         )
 
         responses = [
             await client.put(
                 f"/goals/{uuid4()}",
-                json={"name": "   ", "target_usd": "100"},
+                json={"name": "Trip", "target_usd": "100"},
                 headers=headers,
             ),
             await client.put(
                 f"/goals/{uuid4()}",
-                json={"name": "Trip", "target_usd": "0"},
+                json={"name": "Trip", "kind": "fund", "target_usd": "100"},
                 headers=headers,
             ),
             await client.put(
                 f"/goals/{uuid4()}",
-                json={"name": "Trip", "target_usd": "100", "note": "x" * 501},
+                json={"name": "   ", "kind": "savings", "target_usd": "100"},
+                headers=headers,
+            ),
+            await client.put(
+                f"/goals/{uuid4()}",
+                json={"name": "Trip", "kind": "savings", "target_usd": "0"},
+                headers=headers,
+            ),
+            await client.put(
+                f"/goals/{uuid4()}",
+                json={"name": "Trip", "kind": "savings", "target_usd": "100", "note": "x" * 501},
                 headers=headers,
             ),
             await client.put(

@@ -341,6 +341,7 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
     goal = SyncGoal(
         id=uuid4(),
         name="Reserve",
+        kind="investment",
         target_usd=Decimal("500.00"),
         target_date=None,
         note=None,
@@ -405,6 +406,7 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
     assert result.goals == [goal]
     assert result.goal_contributions == [contribution]
     assert result.tombstones == [tombstone_included]
+    assert SyncChangesOut.from_domain(result).goals[0].kind == "investment"
 
 
 async def test_window_bounds_since_exclusive_until_inclusive() -> None:

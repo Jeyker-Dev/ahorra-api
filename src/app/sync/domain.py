@@ -158,6 +158,7 @@ class SyncGoal:
 
     id: UUID
     name: str
+    kind: str
     target_usd: Decimal
     target_date: date | None
     note: str | None

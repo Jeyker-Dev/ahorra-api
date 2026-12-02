@@ -10,6 +10,7 @@ from sqlalchemy import Connection, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+_PREV_REVISION = "9c4f2a8b1d0e"
 _TRUNCATE_SQL = "TRUNCATE TABLE goal_contributions, goals CASCADE"
 
 
@@ -41,6 +42,7 @@ async def _insert_goal(engine: AsyncEngine, **overrides: object) -> UUID:
     params: dict[str, object] = {
         "id": str(goal_id),
         "name": f"Goal-{goal_id}",
+        "kind": "savings",
         "target_usd": Decimal("500.00"),
         "target_date": None,
         "note": None,
@@ -54,9 +56,9 @@ async def _insert_goal(engine: AsyncEngine, **overrides: object) -> UUID:
         await conn.execute(
             text(
                 "INSERT INTO goals "
-                "(id, name, target_usd, target_date, note, "
+                "(id, name, kind, target_usd, target_date, note, "
                 "archived_at, deleted_at, created_at, updated_at) "
-                "VALUES (:id, :name, :target_usd, :target_date, :note, "
+                "VALUES (:id, :name, :kind, :target_usd, :target_date, :note, "
                 ":archived_at, :deleted_at, :created_at, :updated_at)"
             ),
             params,
@@ -117,6 +119,7 @@ async def test_goals_migration_creates_and_drops_tables(test_database_url: str) 
             assert set(await conn.run_sync(_get_columns, "goals")) == {
                 "id",
                 "name",
+                "kind",
                 "target_usd",
                 "target_date",
                 "note",
@@ -181,6 +184,7 @@ async def test_goals_constraints_enforced(test_database_url: str) -> None:
 
         bad_goals: list[dict[str, object]] = [
             {"name": "   "},
+            {"kind": "fund"},
             {"target_usd": Decimal("0")},
             {"target_usd": Decimal("-10.00")},
             {"note": "   "},
@@ -226,6 +230,56 @@ async def test_goal_contributions_constraints_and_fk_enforced(test_database_url:
             with pytest.raises(IntegrityError):
                 await _insert_contribution(engine, goal_id, **overrides)
     finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(_TRUNCATE_SQL))
+        await engine.dispose()
+
+
+@pytest.mark.usefixtures("ensure_test_database")
+async def test_goal_kind_migration_backfills_existing_goals_and_downgrades(
+    test_database_url: str,
+) -> None:
+    cfg = _alembic_config(test_database_url)
+    await asyncio.to_thread(command.downgrade, cfg, _PREV_REVISION)
+
+    engine = create_async_engine(test_database_url)
+    goal_id = uuid4()
+    now = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO goals "
+                    "(id, name, target_usd, target_date, note, "
+                    "archived_at, deleted_at, created_at, updated_at) "
+                    "VALUES (:id, 'Existing Fund', 250.00, NULL, NULL, NULL, NULL, :ts, :ts)"
+                ),
+                {"id": str(goal_id), "ts": now},
+            )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+        async with engine.connect() as conn:
+            goal_cols = await conn.run_sync(_get_columns, "goals")
+            assert "kind" in goal_cols
+            assert goal_cols["kind"]["nullable"] is False
+            assert goal_cols["kind"]["default"] is None
+            backfilled = (
+                await conn.execute(
+                    text("SELECT kind FROM goals WHERE id = :id"),
+                    {"id": str(goal_id)},
+                )
+            ).scalar_one()
+            assert backfilled == "savings"
+
+        await asyncio.to_thread(command.downgrade, cfg, _PREV_REVISION)
+
+        async with engine.connect() as conn:
+            goal_cols_after = await conn.run_sync(_get_columns, "goals")
+            assert "kind" not in goal_cols_after
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
         async with engine.begin() as conn:
             await conn.execute(text(_TRUNCATE_SQL))
         await engine.dispose()

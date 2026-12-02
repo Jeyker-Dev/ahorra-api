@@ -20,6 +20,13 @@ class Currency(StrEnum):
     ves = "ves"
 
 
+class GoalKind(StrEnum):
+    """Kind of goal."""
+
+    savings = "savings"
+    investment = "investment"
+
+
 class ContributionKind(StrEnum):
     """Kind of goal contribution."""
 
@@ -29,10 +36,11 @@ class ContributionKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Goal:
-    """Domain entity representing a savings goal."""
+    """Domain entity representing a savings or investment goal."""
 
     id: UUID
     name: str
+    kind: GoalKind
     target_usd: Decimal
     target_date: date | None
     note: str | None
@@ -96,10 +104,11 @@ class GoalWithProgress:
 
 @dataclass(frozen=True, slots=True)
 class GoalInput:
-    """Input payload for creating or updating a savings goal."""
+    """Input payload for creating or updating a savings or investment goal."""
 
     id: UUID
     name: str
+    kind: GoalKind
     target_usd: Decimal
     target_date: date | None = None
     note: str | None = None

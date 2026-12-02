@@ -9,6 +9,7 @@ from app.goals.domain import (
     ContributionKind,
     Currency,
     GoalContribution,
+    GoalKind,
     GoalProgress,
     GoalWithProgress,
     RateSnapshot,
@@ -21,9 +22,10 @@ DecimalStr = Annotated[
 
 
 class GoalUpsertIn(BaseModel):
-    """Request body for creating or updating a savings goal."""
+    """Request body for creating or updating a savings or investment goal."""
 
     name: str
+    kind: GoalKind
     target_usd: Decimal
     target_date: date | None = None
     note: str | None = None
@@ -87,10 +89,11 @@ class GoalProgressOut(BaseModel):
 
 
 class GoalOut(BaseModel):
-    """Public HTTP representation of a savings goal with its progress."""
+    """Public HTTP representation of a savings or investment goal with its progress."""
 
     id: UUID
     name: str
+    kind: GoalKind
     target_usd: DecimalStr
     target_date: date | None
     note: str | None
@@ -107,6 +110,7 @@ class GoalOut(BaseModel):
         return cls(
             id=goal.id,
             name=goal.name,
+            kind=goal.kind,
             target_usd=goal.target_usd,
             target_date=goal.target_date,
             note=goal.note,

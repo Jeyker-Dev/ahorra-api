@@ -29,6 +29,7 @@ class GoalModel(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(_MAX_GOAL_NAME_LENGTH))
+    kind: Mapped[str] = mapped_column(String(16))
     target_usd: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     note: Mapped[str | None] = mapped_column(String(_MAX_NOTE_LENGTH), nullable=True)
@@ -49,6 +50,7 @@ class GoalModel(Base):
             "char_length(btrim(name)) BETWEEN 1 AND 50",
             name="ck_goals_name",
         ),
+        CheckConstraint("kind IN ('savings', 'investment')", name="ck_goals_kind"),
         CheckConstraint("target_usd > 0", name="ck_goals_target_usd_positive"),
         CheckConstraint(
             "note IS NULL OR (char_length(btrim(note)) BETWEEN 1 AND 500)",

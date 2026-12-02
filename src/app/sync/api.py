@@ -252,6 +252,7 @@ class _GoalsSyncAdapter:
             SyncGoal(
                 id=r.id,
                 name=r.name,
+                kind=r.kind.value,
                 target_usd=r.target_usd,
                 target_date=r.target_date,
                 note=r.note,

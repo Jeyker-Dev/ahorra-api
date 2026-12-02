@@ -13,6 +13,7 @@ from app.goals.domain import (
     GoalCollaborators,
     GoalContribution,
     GoalInput,
+    GoalKind,
     RateSnapshot,
 )
 from app.goals.errors import (
@@ -20,6 +21,7 @@ from app.goals.errors import (
     ContributionNotFound,
     GoalArchived,
     GoalDeleted,
+    GoalKindImmutable,
     GoalNameTaken,
     GoalNotFound,
     InvalidContributionAmount,
@@ -253,6 +255,7 @@ async def test_upsert_goal_creates_normalizes_and_is_idempotent() -> None:
         GoalInput(
             id=goal_id,
             name="  Emergency Fund  ",
+            kind=GoalKind.savings,
             target_usd=Decimal("1000.125"),
             target_date=date(2027, 1, 1),
             note="   ",
@@ -260,6 +263,7 @@ async def test_upsert_goal_creates_normalizes_and_is_idempotent() -> None:
     )
     assert created.created is True
     assert created.item.goal.name == "Emergency Fund"
+    assert created.item.goal.kind is GoalKind.savings
     assert created.item.goal.target_usd == Decimal("1000.12")
     assert created.item.goal.note is None
     assert created.item.goal.created_at == clock.current
@@ -269,6 +273,7 @@ async def test_upsert_goal_creates_normalizes_and_is_idempotent() -> None:
         GoalInput(
             id=goal_id,
             name="Emergency Fund",
+            kind=GoalKind.savings,
             target_usd=Decimal("1000.12"),
             target_date=date(2027, 1, 1),
             note="",
@@ -279,15 +284,51 @@ async def test_upsert_goal_creates_normalizes_and_is_idempotent() -> None:
     assert goal_repo.update_calls == 0
 
 
+async def test_upsert_goal_creates_investment_and_rejects_changing_kind() -> None:
+    service, goal_repo, _, _, _ = _make_service()
+    goal_id = uuid4()
+
+    created = await service.upsert_goal(
+        GoalInput(
+            id=goal_id,
+            name="Index ETF",
+            kind=GoalKind.investment,
+            target_usd=Decimal("2500"),
+        )
+    )
+    assert created.created is True
+    assert created.item.goal.kind is GoalKind.investment
+
+    with pytest.raises(GoalKindImmutable):
+        await service.upsert_goal(
+            GoalInput(
+                id=goal_id,
+                name="Index ETF",
+                kind=GoalKind.savings,
+                target_usd=Decimal("2500"),
+            )
+        )
+    assert goal_repo.items[goal_id].kind is GoalKind.investment
+    assert goal_repo.update_calls == 0
+
+
 async def test_upsert_goal_updates_changed_fields_and_allows_archived() -> None:
     service, _, _, _, clock = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Laptop", target_usd=Decimal("800")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Laptop", kind=GoalKind.savings, target_usd=Decimal("800"))
+    )
     await service.archive_goal(goal_id)
 
     clock.current += timedelta(minutes=5)
     updated = await service.upsert_goal(
-        GoalInput(id=goal_id, name="Work Laptop", target_usd=Decimal("900"), note="Pro model")
+        GoalInput(
+            id=goal_id,
+            name="Work Laptop",
+            kind=GoalKind.savings,
+            target_usd=Decimal("900"),
+            note="Pro model",
+        )
     )
     assert updated.created is False
     assert updated.item.goal.name == "Work Laptop"
@@ -301,7 +342,7 @@ async def test_upsert_goal_handles_concurrent_insert_idempotently() -> None:
     goal_id = uuid4()
 
     result = await service.upsert_goal(
-        GoalInput(id=goal_id, name="Trip", target_usd=Decimal("500"))
+        GoalInput(id=goal_id, name="Trip", kind=GoalKind.savings, target_usd=Decimal("500"))
     )
     assert result.created is False
     assert result.item.goal.id == goal_id
@@ -311,17 +352,23 @@ async def test_upsert_goal_raises_invalid_goal_name() -> None:
     service, _, _, _, _ = _make_service()
 
     with pytest.raises(InvalidGoalName):
-        await service.upsert_goal(GoalInput(id=uuid4(), name="   ", target_usd=Decimal("100")))
+        await service.upsert_goal(
+            GoalInput(id=uuid4(), name="   ", kind=GoalKind.savings, target_usd=Decimal("100"))
+        )
 
     with pytest.raises(InvalidGoalName):
-        await service.upsert_goal(GoalInput(id=uuid4(), name="x" * 51, target_usd=Decimal("100")))
+        await service.upsert_goal(
+            GoalInput(id=uuid4(), name="x" * 51, kind=GoalKind.savings, target_usd=Decimal("100"))
+        )
 
 
 async def test_upsert_goal_raises_invalid_goal_target() -> None:
     service, _, _, _, _ = _make_service()
 
     with pytest.raises(InvalidGoalTarget):
-        await service.upsert_goal(GoalInput(id=uuid4(), name="Trip", target_usd=Decimal("0")))
+        await service.upsert_goal(
+            GoalInput(id=uuid4(), name="Trip", kind=GoalKind.savings, target_usd=Decimal("0"))
+        )
 
 
 async def test_upsert_goal_raises_invalid_goal_note() -> None:
@@ -329,26 +376,38 @@ async def test_upsert_goal_raises_invalid_goal_note() -> None:
 
     with pytest.raises(InvalidGoalNote):
         await service.upsert_goal(
-            GoalInput(id=uuid4(), name="Trip", target_usd=Decimal("100"), note="x" * 501)
+            GoalInput(
+                id=uuid4(),
+                name="Trip",
+                kind=GoalKind.savings,
+                target_usd=Decimal("100"),
+                note="x" * 501,
+            )
         )
 
 
 async def test_upsert_goal_raises_goal_name_taken_case_insensitively() -> None:
     service, _, _, _, _ = _make_service()
-    await service.upsert_goal(GoalInput(id=uuid4(), name="Car", target_usd=Decimal("5000")))
+    await service.upsert_goal(
+        GoalInput(id=uuid4(), name="Car", kind=GoalKind.savings, target_usd=Decimal("5000"))
+    )
 
     with pytest.raises(GoalNameTaken):
-        await service.upsert_goal(GoalInput(id=uuid4(), name="car", target_usd=Decimal("6000")))
+        await service.upsert_goal(
+            GoalInput(id=uuid4(), name="car", kind=GoalKind.savings, target_usd=Decimal("6000"))
+        )
 
 
 async def test_upsert_goal_allows_reusing_deleted_goal_name() -> None:
     service, _, _, _, _ = _make_service()
     old_id = uuid4()
-    await service.upsert_goal(GoalInput(id=old_id, name="Car", target_usd=Decimal("5000")))
+    await service.upsert_goal(
+        GoalInput(id=old_id, name="Car", kind=GoalKind.savings, target_usd=Decimal("5000"))
+    )
     await service.delete_goal(old_id)
 
     created = await service.upsert_goal(
-        GoalInput(id=uuid4(), name="car", target_usd=Decimal("6000"))
+        GoalInput(id=uuid4(), name="car", kind=GoalKind.savings, target_usd=Decimal("6000"))
     )
     assert created.created is True
 
@@ -356,11 +415,15 @@ async def test_upsert_goal_allows_reusing_deleted_goal_name() -> None:
 async def test_upsert_goal_raises_goal_deleted() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Car", target_usd=Decimal("5000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Car", kind=GoalKind.savings, target_usd=Decimal("5000"))
+    )
     await service.delete_goal(goal_id)
 
     with pytest.raises(GoalDeleted):
-        await service.upsert_goal(GoalInput(id=goal_id, name="Car", target_usd=Decimal("5000")))
+        await service.upsert_goal(
+            GoalInput(id=goal_id, name="Car", kind=GoalKind.savings, target_usd=Decimal("5000"))
+        )
 
 
 # Rule 2: archive_goal / unarchive_goal & list/get
@@ -369,7 +432,9 @@ async def test_upsert_goal_raises_goal_deleted() -> None:
 async def test_archive_and_unarchive_goal_are_idempotent_without_noop_bump() -> None:
     service, goal_repo, _, _, clock = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Home", target_usd=Decimal("10000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Home", kind=GoalKind.savings, target_usd=Decimal("10000"))
+    )
 
     clock.current += timedelta(minutes=5)
     archived = await service.archive_goal(goal_id)
@@ -396,7 +461,9 @@ async def test_archive_and_unarchive_goal_are_idempotent_without_noop_bump() -> 
 async def test_archive_goal_raises_goal_not_found_when_missing_or_deleted() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Home", target_usd=Decimal("10000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Home", kind=GoalKind.savings, target_usd=Decimal("10000"))
+    )
     await service.delete_goal(goal_id)
 
     with pytest.raises(GoalNotFound):
@@ -412,9 +479,15 @@ async def test_list_goals_filters_archived_orders_and_batches_progress() -> None
     g_archived = uuid4()
     g_active = uuid4()
     g_deleted = uuid4()
-    await service.upsert_goal(GoalInput(id=g_archived, name="Alpha", target_usd=Decimal("100")))
-    await service.upsert_goal(GoalInput(id=g_active, name="Zebra", target_usd=Decimal("100")))
-    await service.upsert_goal(GoalInput(id=g_deleted, name="Deleted", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=g_archived, name="Alpha", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
+    await service.upsert_goal(
+        GoalInput(id=g_active, name="Zebra", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
+    await service.upsert_goal(
+        GoalInput(id=g_deleted, name="Deleted", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
     await service.archive_goal(g_archived)
     await service.delete_goal(g_deleted)
     contrib_repo.batch_sum_calls = 0
@@ -433,7 +506,9 @@ async def test_list_goals_filters_archived_orders_and_batches_progress() -> None
 async def test_delete_goal_soft_deletes_idempotently_and_hides_goal() -> None:
     service, goal_repo, _, _, clock = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Trip", target_usd=Decimal("500")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Trip", kind=GoalKind.savings, target_usd=Decimal("500"))
+    )
 
     clock.current += timedelta(minutes=5)
     deleted = await service.delete_goal(goal_id)
@@ -463,7 +538,9 @@ async def test_upsert_contribution_creates_and_keeps_rates_when_date_unchanged()
     service, _, _, rates, clock = _make_service()
     goal_id = uuid4()
     contrib_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("1000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("1000"))
+    )
 
     created = await service.upsert_contribution(
         ContributionInput(
@@ -502,7 +579,9 @@ async def test_upsert_contribution_identical_retry_is_noop() -> None:
     service, _, contrib_repo, _, clock = _make_service()
     goal_id = uuid4()
     contrib_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("1000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("1000"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=contrib_id,
@@ -535,7 +614,9 @@ async def test_upsert_contribution_refreshes_rates_when_contributed_on_changes()
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
     contrib_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("1000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("1000"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=contrib_id,
@@ -598,7 +679,9 @@ async def test_upsert_contribution_raises_contribution_deleted() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
     contrib_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("1000")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("1000"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=contrib_id,
@@ -627,7 +710,9 @@ async def test_upsert_contribution_raises_contribution_deleted() -> None:
 async def test_upsert_contribution_raises_goal_not_found_when_missing_or_deleted() -> None:
     service, _, _, _, _ = _make_service()
     deleted_goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=deleted_goal_id, name="Gone", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=deleted_goal_id, name="Gone", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
     await service.delete_goal(deleted_goal_id)
 
     with pytest.raises(GoalNotFound):
@@ -659,7 +744,9 @@ async def test_upsert_contribution_blocks_create_on_archived_goal() -> None:
     service, _, _, _, _ = _make_service()
     archived_goal = uuid4()
     await service.upsert_goal(
-        GoalInput(id=archived_goal, name="Archived", target_usd=Decimal("500"))
+        GoalInput(
+            id=archived_goal, name="Archived", kind=GoalKind.savings, target_usd=Decimal("500")
+        )
     )
     await service.archive_goal(archived_goal)
 
@@ -681,9 +768,13 @@ async def test_upsert_contribution_blocks_move_to_archived_goal() -> None:
     active_goal = uuid4()
     archived_goal = uuid4()
     movable_contrib = uuid4()
-    await service.upsert_goal(GoalInput(id=active_goal, name="Active", target_usd=Decimal("500")))
     await service.upsert_goal(
-        GoalInput(id=archived_goal, name="Archived", target_usd=Decimal("500"))
+        GoalInput(id=active_goal, name="Active", kind=GoalKind.savings, target_usd=Decimal("500"))
+    )
+    await service.upsert_goal(
+        GoalInput(
+            id=archived_goal, name="Archived", kind=GoalKind.savings, target_usd=Decimal("500")
+        )
     )
     await service.upsert_contribution(
         ContributionInput(
@@ -715,7 +806,9 @@ async def test_upsert_contribution_allows_editing_existing_on_archived_goal() ->
     archived_goal = uuid4()
     existing_contrib = uuid4()
     await service.upsert_goal(
-        GoalInput(id=archived_goal, name="Archived", target_usd=Decimal("500"))
+        GoalInput(
+            id=archived_goal, name="Archived", kind=GoalKind.savings, target_usd=Decimal("500")
+        )
     )
     await service.upsert_contribution(
         ContributionInput(
@@ -746,7 +839,9 @@ async def test_upsert_contribution_raises_rate_not_available_when_bcv_missing() 
     _, usdt_only = _default_rates()
     service, _, _, _, _ = _make_service(bcv_rates={}, usdt_rates=usdt_only)
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="G1", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="G1", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
 
     with pytest.raises(RateNotAvailableForDate):
         await service.upsert_contribution(
@@ -765,7 +860,9 @@ async def test_upsert_contribution_raises_rate_not_available_when_usdt_missing()
     bcv_only, _ = _default_rates()
     service, _, _, _, _ = _make_service(bcv_rates=bcv_only, usdt_rates={})
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="G2", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="G2", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
 
     with pytest.raises(RateNotAvailableForDate):
         await service.upsert_contribution(
@@ -787,7 +884,9 @@ async def test_delete_contribution_soft_deletes_idempotently() -> None:
     service, _, contrib_repo, _, clock = _make_service()
     goal_id = uuid4()
     contrib_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=contrib_id,
@@ -815,8 +914,12 @@ async def test_delete_contribution_raises_contribution_not_found() -> None:
     g1 = uuid4()
     g2 = uuid4()
     c1 = uuid4()
-    await service.upsert_goal(GoalInput(id=g1, name="G1", target_usd=Decimal("100")))
-    await service.upsert_goal(GoalInput(id=g2, name="G2", target_usd=Decimal("100")))
+    await service.upsert_goal(
+        GoalInput(id=g1, name="G1", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
+    await service.upsert_goal(
+        GoalInput(id=g2, name="G2", kind=GoalKind.savings, target_usd=Decimal("100"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=c1,
@@ -844,6 +947,7 @@ async def test_list_contributions_orders_by_date_desc_created_at_desc_id_asc() -
     goal = Goal(
         id=goal_id,
         name="Fund",
+        kind=GoalKind.savings,
         target_usd=Decimal("100"),
         target_date=None,
         note=None,
@@ -930,7 +1034,9 @@ async def test_list_contributions_orders_by_date_desc_created_at_desc_id_asc() -
 async def test_progress_mixed_currencies_withdrawals_and_today_bs_equivalents() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Bike", target_usd=Decimal("100.00")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Bike", kind=GoalKind.savings, target_usd=Decimal("100.00"))
+    )
     # +50 USD on Nov 20
     await service.upsert_contribution(
         ContributionInput(
@@ -987,7 +1093,9 @@ async def test_progress_mixed_currencies_withdrawals_and_today_bs_equivalents() 
 async def test_progress_allows_negative_balance() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("100.00")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("100.00"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=uuid4(),
@@ -1009,7 +1117,9 @@ async def test_progress_allows_negative_balance() -> None:
 async def test_progress_percent_exceeds_100_and_remaining_clamps_to_zero() -> None:
     service, _, _, _, _ = _make_service()
     goal_id = uuid4()
-    await service.upsert_goal(GoalInput(id=goal_id, name="Fund", target_usd=Decimal("100.00")))
+    await service.upsert_goal(
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("100.00"))
+    )
     await service.upsert_contribution(
         ContributionInput(
             id=uuid4(),
@@ -1035,7 +1145,7 @@ async def test_progress_sets_bs_fields_null_when_today_rate_missing() -> None:
     service, _, _, _, _ = _make_service(bcv_rates=bcv, usdt_rates={})
     goal_id = uuid4()
     created = await service.upsert_goal(
-        GoalInput(id=goal_id, name="Fund", target_usd=Decimal("100.00"))
+        GoalInput(id=goal_id, name="Fund", kind=GoalKind.savings, target_usd=Decimal("100.00"))
     )
 
     prog = created.item.progress

@@ -92,6 +92,7 @@ async def upsert_goal(
         GoalInput(
             id=goal_id,
             name=body.name,
+            kind=body.kind,
             target_usd=body.target_usd,
             target_date=body.target_date,
             note=body.note,

@@ -284,6 +284,7 @@ class SyncGoalOut(BaseModel):
 
     id: UUID
     name: str
+    kind: str
     target_usd: DecimalStr
     target_date: date | None
     note: str | None
@@ -298,6 +299,7 @@ class SyncGoalOut(BaseModel):
         return cls(
             id=row.id,
             name=row.name,
+            kind=row.kind,
             target_usd=row.target_usd,
             target_date=row.target_date,
             note=row.note,

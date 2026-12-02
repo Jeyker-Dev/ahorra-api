@@ -256,7 +256,7 @@ async def test_sync_changes_boundary_until_soft_deleted_archived_ended_and_no_du
         assert (
             await client.put(
                 f"/goals/{goal_id}",
-                json={"name": "Emergency", "target_usd": "1000.00"},
+                json={"name": "Emergency", "kind": "investment", "target_usd": "1000.00"},
                 headers=headers,
             )
         ).status_code == 201
@@ -282,6 +282,7 @@ async def test_sync_changes_boundary_until_soft_deleted_archived_ended_and_no_du
         assert len(data["product_prices"]) == 1
         assert "updated_at" in data["product_prices"][0]
         assert [g["id"] for g in data["goals"]] == [str(goal_id)]
+        assert data["goals"][0]["kind"] == "investment"
         assert data["goals"][0]["deleted_at"] is not None
         assert "progress" not in data["goals"][0]
 

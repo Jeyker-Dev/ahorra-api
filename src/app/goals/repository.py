@@ -13,6 +13,7 @@ from app.goals.domain import (
     Currency,
     Goal,
     GoalContribution,
+    GoalKind,
 )
 from app.goals.errors import ContributionNotFound, GoalNameTaken, GoalNotFound
 from app.goals.models import GoalContributionModel, GoalModel
@@ -24,6 +25,7 @@ def _goal_to_domain(model: GoalModel) -> Goal:
     return Goal(
         id=model.id,
         name=model.name,
+        kind=GoalKind(model.kind),
         target_usd=model.target_usd,
         target_date=model.target_date,
         note=model.note,
@@ -105,6 +107,7 @@ class SqlAlchemyGoalRepository:
             .values(
                 id=goal.id,
                 name=goal.name,
+                kind=goal.kind.value,
                 target_usd=goal.target_usd,
                 target_date=goal.target_date,
                 note=goal.note,

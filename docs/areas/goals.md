@@ -1,8 +1,8 @@
-# Metas de ahorro y aportes
+# Metas de ahorro e inversión y aportes
 
 ## Conceptos
 
-- **Meta (`Goal`)**: objetivo de ahorro con `id` (UUID generado por el cliente), `name` (1–50 caracteres sin espacios extremos ni en blanco, único sin distinguir mayúsculas/minúsculas entre metas no eliminadas), `target_usd` (`Decimal` > 0, 2 decimales), `target_date` (`DATE` opcional), `note` opcional (sin espacios extremos, máximo 500 caracteres; vacía o espacios pasa a `None`), `archived_at`, `deleted_at`, `created_at` y `updated_at`.
+- **Meta (`Goal`)**: objetivo de ahorro o inversión con `id` (UUID generado por el cliente), `name` (1–50 caracteres sin espacios extremos ni en blanco, único sin distinguir mayúsculas/minúsculas entre metas no eliminadas), `kind` (`savings` | `investment`, obligatorio al crear e inmutable después), `target_usd` (`Decimal` > 0, 2 decimales), `target_date` (`DATE` opcional), `note` opcional (sin espacios extremos, máximo 500 caracteres; vacía o espacios pasa a `None`), `archived_at`, `deleted_at`, `created_at` y `updated_at`.
 - **Aporte (`GoalContribution`)**: movimiento puntual hacia o desde una meta con `id` (UUID generado por el cliente), `goal_id`, `kind` (`deposit` | `withdrawal`), `amount` (`Decimal` > 0, 2 decimales), `currency` (`usd` | `ves`), `contributed_on` (`DATE`), `note` opcional, las dos tasas vigentes en `contributed_on` (`bcv_rate_value`, `bcv_rate_date`, `usdt_rate_value`, `usdt_rate_date`), `deleted_at`, `created_at` y `updated_at`.
 
 ## Por qué el progreso es una suma de aportes
@@ -12,7 +12,7 @@ La meta no almacena un saldo propio: su avance se calcula siempre al leer sumand
 ## Reglas de negocio (`GoalsService`)
 
 1. **Crear o actualizar meta (`upsert_goal`)**, idempotente por `id`:
-   - Valida `name`, `target_usd` y `note` (`422` si son inválidos). Si la meta ya existe con `deleted_at`, lanza `GoalDeleted` (`409`).
+   - Exige `kind` (`savings` | `investment`) en el esquema HTTP (`422` si falta o es inválido) y valida `name`, `target_usd` y `note` (`422` si son inválidos). Si la meta ya existe con `deleted_at`, lanza `GoalDeleted` (`409`). Si la meta ya existe y cambia `kind`, lanza `GoalKindImmutable` (`409`).
    - Si los campos normalizados coinciden con los guardados, devuelve la meta sin cambios; si cambian, exige nombre libre entre metas no eliminadas (`GoalNameTaken`, `409`). Permite editar metas archivadas y reutilizar el nombre de una meta eliminada.
 2. **Archivar (`archive_goal`), desarchivar (`unarchive_goal`) y eliminar (`delete_goal`)**:
    - Operaciones idempotentes que solo actualizan `archived_at`/`deleted_at` y `updated_at` cuando cambia el estado (`GoalNotFound`, `404` si falta o fue eliminada en `archive`/`unarchive`/`get`). `delete_goal` oculta la meta y sus aportes sin eliminar los aportes físicamente.

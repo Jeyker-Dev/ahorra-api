@@ -164,6 +164,7 @@ Decisión de base: ADR-003.
 |---|---|---|
 | `id` | `UUID` | Clave primaria, generada por el cliente (offline-first) |
 | `name` | `VARCHAR(50)` | `CHECK (char_length(btrim(name)) BETWEEN 1 AND 50)`; índice único parcial `uq_goals_lower_name_active` en `lower(name)` donde `deleted_at IS NULL` |
+| `kind` | `VARCHAR(16)` | `CHECK (kind IN ('savings', 'investment'))`; backfill con `'savings'` para metas existentes |
 | `target_usd` | `NUMERIC(18, 2)` | `CHECK (target_usd > 0)` |
 | `target_date` | `DATE` | Fecha objetivo opcional |
 | `note` | `VARCHAR(500)` | Opcional; `CHECK (note IS NULL OR (char_length(btrim(note)) BETWEEN 1 AND 500))` |

@@ -16,6 +16,7 @@ from app.goals.domain import (
     GoalCollaborators,
     GoalContribution,
     GoalInput,
+    GoalKind,
     GoalProgress,
     GoalWithProgress,
     RateSnapshot,
@@ -27,6 +28,7 @@ from app.goals.errors import (
     ContributionNotFound,
     GoalArchived,
     GoalDeleted,
+    GoalKindImmutable,
     GoalNameTaken,
     GoalNotFound,
     InvalidContributionAmount,
@@ -45,6 +47,7 @@ PERCENT_SCALE = Decimal("100")
 @dataclass(frozen=True, slots=True)
 class _NormalizedGoalData:
     name: str
+    kind: GoalKind
     target_usd: Decimal
     target_date: date | None
     note: str | None
@@ -108,6 +111,7 @@ def _normalize_note(
 def _normalize_goal_input(payload: GoalInput) -> _NormalizedGoalData:
     return _NormalizedGoalData(
         name=_validate_goal_name(payload.name),
+        kind=payload.kind,
         target_usd=_validate_positive_money(
             payload.target_usd,
             InvalidGoalTarget,
@@ -138,6 +142,7 @@ def _normalize_contribution_input(
 def _matches_goal(existing: Goal, normalized: _NormalizedGoalData) -> bool:
     return (
         existing.name == normalized.name
+        and existing.kind == normalized.kind
         and existing.target_usd == normalized.target_usd
         and existing.target_date == normalized.target_date
         and existing.note == normalized.note
@@ -220,6 +225,7 @@ class GoalsService:
         candidate = Goal(
             id=payload.id,
             name=normalized.name,
+            kind=normalized.kind,
             target_usd=normalized.target_usd,
             target_date=normalized.target_date,
             note=normalized.note,
@@ -376,6 +382,8 @@ class GoalsService:
     ) -> UpsertGoalResult:
         if existing.deleted_at is not None:
             raise GoalDeleted(f"Goal {existing.id} has been deleted.")
+        if existing.kind != normalized.kind:
+            raise GoalKindImmutable(f"Goal {existing.id} kind cannot be changed after creation.")
         if _matches_goal(existing, normalized):
             return UpsertGoalResult(
                 item=await self._attach_single_progress(existing),

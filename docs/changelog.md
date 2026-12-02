@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-02
+
+- **Fase 3 T0 (Metas) — Tipo `kind` en metas**: enum `GoalKind` (`savings` | `investment`) obligatorio al crear en `PUT /goals/{goal_id}` (`GoalUpsertIn`), expuesto en `GoalOut` y `SyncGoal` (`GET /sync/changes`), inmutable tras la creación (`GoalKindImmutable` `409` al intentar cambiarlo) y columna no nula `goals.kind` con `CHECK` y migración de Alembic que rellena metas existentes con `'savings'`.
+
 ## 2026-11-25
 
 - **Fase 6 — Sincronización incremental**: dominio `sync/` con endpoint `GET /sync/changes` en transacción `REPEATABLE READ` aislada de autenticación, ventana semiabierta `(since, until]` con `SYNC_SAFETY_LAG = 30 s`, validación estricta de cursor UTC (`InvalidSyncCursor` `422`), precedencia fila vs. tombstone, columna `updated_at` en `product_prices` (backfill desde `created_at`), índices `updated_at` en las 10 tablas sincronizables, tabla `sync_tombstones` y triggers `AFTER DELETE ... FOR EACH ROW` en PostgreSQL para `income_occurrences`, `shopping_list_items` y `product_prices` (ADR-010).
