@@ -452,3 +452,64 @@ async def test_all_three_hard_delete_paths_produce_tombstones_returned_by_sync(
         occ_tombstones = [t["id"] for t in tombstones if t["entity"] == "income_occurrences"]
         assert len(occ_tombstones) >= 2
         assert all(tid not in occ_ids_returned for tid in occ_tombstones)
+
+
+@pytest.mark.usefixtures("ensure_test_database")
+async def test_sync_existing_goal_receives_kind_when_cursor_is_before_migration(
+    test_database_url: str,
+) -> None:
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", test_database_url)
+    await asyncio.to_thread(command.downgrade, cfg, "9c4f2a8b1d0e")
+
+    engine = create_async_engine(test_database_url)
+    goal_id = uuid4()
+    old_ts = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("TRUNCATE TABLE goal_contributions, goals, users CASCADE"))
+            await conn.execute(
+                text(
+                    "INSERT INTO goals "
+                    "(id, name, target_usd, target_date, note, "
+                    "archived_at, deleted_at, created_at, updated_at) "
+                    "VALUES (:id, 'Pre-migration Goal', 300.00, NULL, NULL, NULL, NULL, :ts, :ts)"
+                ),
+                {"id": str(goal_id), "ts": old_ts},
+            )
+            db_now_before = (await conn.execute(text("SELECT now()"))).scalar_one()
+
+        cursor_before = (
+            (db_now_before - timedelta(seconds=1))
+            .astimezone(UTC)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+        async with engine.connect() as conn:
+            db_now_after = (await conn.execute(text("SELECT now()"))).scalar_one()
+
+        clock = _FakeClock(db_now_after)
+        app = create_app(settings=_make_settings(test_database_url), clock=clock)
+        async with (
+            app.router.lifespan_context(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+        ):
+            headers = await _create_auth_header(test_database_url, client, clock.now())
+            clock.current = db_now_after + timedelta(minutes=2)
+            resp = await client.get(
+                "/sync/changes",
+                params={"since": cursor_before},
+                headers=headers,
+            )
+            assert resp.status_code == 200
+            goals = resp.json()["goals"]
+            assert [g["id"] for g in goals] == [str(goal_id)]
+            assert goals[0]["kind"] == "savings"
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.begin() as conn:
+            await conn.execute(text(_TRUNCATE_SQL))
+        await engine.dispose()

@@ -283,3 +283,45 @@ async def test_goal_kind_migration_backfills_existing_goals_and_downgrades(
         async with engine.begin() as conn:
             await conn.execute(text(_TRUNCATE_SQL))
         await engine.dispose()
+
+
+@pytest.mark.usefixtures("ensure_test_database")
+async def test_goal_kind_migration_bumps_updated_at_for_backfilled_goals(
+    test_database_url: str,
+) -> None:
+    cfg = _alembic_config(test_database_url)
+    await asyncio.to_thread(command.downgrade, cfg, _PREV_REVISION)
+
+    engine = create_async_engine(test_database_url)
+    goal_id = uuid4()
+    past_ts = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO goals "
+                    "(id, name, target_usd, target_date, note, "
+                    "archived_at, deleted_at, created_at, updated_at) "
+                    "VALUES (:id, 'Existing Savings', 250.00, NULL, NULL, NULL, NULL, :ts, :ts)"
+                ),
+                {"id": str(goal_id), "ts": past_ts},
+            )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT kind, created_at, updated_at FROM goals WHERE id = :id"),
+                    {"id": str(goal_id)},
+                )
+            ).one()
+            assert row.kind == "savings"
+            assert row.created_at == past_ts
+            assert row.updated_at > past_ts
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.begin() as conn:
+            await conn.execute(text(_TRUNCATE_SQL))
+        await engine.dispose()

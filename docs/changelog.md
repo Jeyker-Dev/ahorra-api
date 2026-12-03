@@ -2,7 +2,7 @@
 
 ## 2026-12-02
 
-- **Fase 3 T0 (Metas) — Tipo `kind` en metas**: enum `GoalKind` (`savings` | `investment`) obligatorio al crear en `PUT /goals/{goal_id}` (`GoalUpsertIn`), expuesto en `GoalOut` y `SyncGoal` (`GET /sync/changes`), inmutable tras la creación (`GoalKindImmutable` `409` al intentar cambiarlo) y columna no nula `goals.kind` con `CHECK` y migración de Alembic que rellena metas existentes con `'savings'`.
+- **Fase 3 T0 (Metas) — Tipo `kind` en metas**: enum `GoalKind` (`savings` | `investment`) obligatorio al crear en `PUT /goals/{goal_id}` (`GoalUpsertIn`), expuesto en `GoalOut` y `SyncGoal` (`GET /sync/changes`), inmutable tras la creación (`GoalKindImmutable` `409` al intentar cambiarlo) y columna no nula `goals.kind` con `CHECK` y migración de Alembic que rellena metas existentes con `'savings'` y actualiza `updated_at` para propagarlo por sync.
 
 ## 2026-11-25
 
