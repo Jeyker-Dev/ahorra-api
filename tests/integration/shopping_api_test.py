@@ -630,3 +630,291 @@ async def test_shopping_validation_errors_return_422(migrated_db_url: str) -> No
                 headers=headers,
             )
         ).status_code == 422
+
+
+async def test_buy_item_with_client_rates_stores_rates_without_todays_rates(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    prod_id, list_id, item_id = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/products/{prod_id}",
+            json={"name": "Coffee", "unit": "kg"},
+            headers=headers,
+        )
+        await client.put(f"/shopping/lists/{list_id}", json={"name": "Market"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{item_id}",
+            json={"product_id": str(prod_id), "quantity": "2"},
+            headers=headers,
+        )
+
+        buy_resp = await client.post(
+            f"/shopping/lists/{list_id}/items/{item_id}/buy",
+            json={
+                "price": "5.00",
+                "currency": "usd",
+                "bcv_rate": "880.50",
+                "bcv_rate_date": "2026-11-20",
+                "usdt_rate": "930.25",
+                "usdt_rate_date": "2026-11-21",
+            },
+            headers=headers,
+        )
+        assert buy_resp.status_code == 200
+        body = buy_resp.json()
+        assert body["status"] == "bought"
+        assert body["bought_price"] == "5.00"
+        assert body["bought_currency"] == "usd"
+        assert set(body.keys()) == {
+            "id",
+            "list_id",
+            "product_id",
+            "product_name",
+            "product_unit",
+            "product_last_price",
+            "product_last_price_currency",
+            "quantity",
+            "status",
+            "bought_price",
+            "bought_currency",
+            "bought_at",
+            "created_at",
+            "updated_at",
+        }
+
+        prices_resp = await client.get(
+            f"/products/{prod_id}/prices",
+            params={"from": "2026-11-22", "to": "2026-11-22"},
+            headers=headers,
+        )
+        assert prices_resp.status_code == 200
+        entries = prices_resp.json()
+        assert len(entries) == 1
+        assert entries[0]["bcv_rate_value"] == "880.50000000"
+        assert entries[0]["bcv_rate_date"] == "2026-11-20"
+        assert entries[0]["usdt_rate_value"] == "930.25000000"
+        assert entries[0]["usdt_rate_date"] == "2026-11-21"
+
+
+async def test_buy_item_without_client_rates_returns_409_when_todays_rates_missing(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    prod_id, list_id, item_id = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/products/{prod_id}",
+            json={"name": "Coffee", "unit": "kg"},
+            headers=headers,
+        )
+        await client.put(f"/shopping/lists/{list_id}", json={"name": "Market"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{item_id}",
+            json={"product_id": str(prod_id), "quantity": "1"},
+            headers=headers,
+        )
+
+        resp = await client.post(
+            f"/shopping/lists/{list_id}/items/{item_id}/buy",
+            json={"price": "5.00", "currency": "usd"},
+            headers=headers,
+        )
+        assert resp.status_code == 409
+
+
+async def test_buy_item_client_rates_validation_errors_return_422(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    prod_id, list_id, item_id = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/products/{prod_id}",
+            json={"name": "Rice", "unit": "kg"},
+            headers=headers,
+        )
+        await client.put(f"/shopping/lists/{list_id}", json={"name": "Market"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{item_id}",
+            json={"product_id": str(prod_id), "quantity": "1"},
+            headers=headers,
+        )
+
+        # Partial rate fields -> 422
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={"price": "2.00", "currency": "usd", "bcv_rate": "100.00"},
+                headers=headers,
+            )
+        ).status_code == 422
+
+        # Zero or negative rate -> 422
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "2.00",
+                    "currency": "usd",
+                    "bcv_rate": "0",
+                    "bcv_rate_date": "2026-11-22",
+                    "usdt_rate": "120.00",
+                    "usdt_rate_date": "2026-11-22",
+                },
+                headers=headers,
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "2.00",
+                    "currency": "usd",
+                    "bcv_rate": "100.00",
+                    "bcv_rate_date": "2026-11-22",
+                    "usdt_rate": "-5.00",
+                    "usdt_rate_date": "2026-11-22",
+                },
+                headers=headers,
+            )
+        ).status_code == 422
+
+        # Rate date after purchase recorded_on -> 422
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "2.00",
+                    "currency": "usd",
+                    "bcv_rate": "100.00",
+                    "bcv_rate_date": "2026-11-23",
+                    "usdt_rate": "120.00",
+                    "usdt_rate_date": "2026-11-22",
+                },
+                headers=headers,
+            )
+        ).status_code == 422
+
+
+async def test_buy_item_correction_preserves_or_replaces_rates_via_api(
+    migrated_db_url: str,
+) -> None:
+    day0 = date(2026, 11, 20)
+    day2 = date(2026, 11, 22)
+    clock = _FakeClock(datetime(2026, 11, 20, 14, 0, tzinfo=UTC))
+    await _insert_rate(migrated_db_url, RateKind.bcv, day2, Decimal("200.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, day2, Decimal("250.00000000"))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    prod_id, list_id, item_id = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(f"/products/{prod_id}", json={"name": "Oil", "unit": "l"}, headers=headers)
+        await client.put(f"/shopping/lists/{list_id}", json={"name": "Market"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{item_id}",
+            json={"product_id": str(prod_id), "quantity": "1"},
+            headers=headers,
+        )
+
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "3.00",
+                    "currency": "usd",
+                    "bcv_rate": "100.00",
+                    "bcv_rate_date": "2026-11-19",
+                    "usdt_rate": "120.00",
+                    "usdt_rate_date": "2026-11-20",
+                },
+                headers=headers,
+            )
+        ).status_code == 200
+
+        clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+        token_resp = await client.post(
+            "/auth/token",
+            data={"username": "alice@example.com", "password": "correct-horse-12"},
+        )
+        headers = {"Authorization": f"Bearer {token_resp.json()['access_token']}"}
+
+        # Correction without rates keeps original rates (does not overwrite with day2 rates)
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={"price": "3.50", "currency": "usd"},
+                headers=headers,
+            )
+        ).status_code == 200
+        prices_resp = await client.get(
+            f"/products/{prod_id}/prices",
+            params={"from": "2026-11-20", "to": "2026-11-22"},
+            headers=headers,
+        )
+        assert prices_resp.json()[0]["bcv_rate_value"] == "100.00000000"
+        assert prices_resp.json()[0]["usdt_rate_value"] == "120.00000000"
+
+        # Correction with rate date after day0 fails 422 even on day2
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "3.50",
+                    "currency": "usd",
+                    "bcv_rate": "150.00",
+                    "bcv_rate_date": "2026-11-21",
+                    "usdt_rate": "180.00",
+                    "usdt_rate_date": "2026-11-20",
+                },
+                headers=headers,
+            )
+        ).status_code == 422
+
+        # Correction with valid client rates replaces stored rates
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                json={
+                    "price": "3.60",
+                    "currency": "usd",
+                    "bcv_rate": "105.00",
+                    "bcv_rate_date": "2026-11-18",
+                    "usdt_rate": "125.00",
+                    "usdt_rate_date": day0.isoformat(),
+                },
+                headers=headers,
+            )
+        ).status_code == 200
+        prices_resp = await client.get(
+            f"/products/{prod_id}/prices",
+            params={"from": "2026-11-20", "to": "2026-11-22"},
+            headers=headers,
+        )
+        assert prices_resp.json()[0]["bcv_rate_value"] == "105.00000000"
+        assert prices_resp.json()[0]["bcv_rate_date"] == "2026-11-18"
+        assert prices_resp.json()[0]["usdt_rate_value"] == "125.00000000"
+        assert prices_resp.json()[0]["usdt_rate_date"] == "2026-11-20"

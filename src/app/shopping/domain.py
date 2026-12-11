@@ -216,6 +216,10 @@ class BuyItemInput:
     item_id: UUID
     price: Decimal | None = None
     currency: Currency | None = None
+    bcv_rate: Decimal | None = None
+    bcv_rate_date: date | None = None
+    usdt_rate: Decimal | None = None
+    usdt_rate_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -30,6 +30,7 @@ from app.shopping.errors import (
     InvalidItemPrice,
     InvalidItemQuantity,
     InvalidListName,
+    InvalidPurchaseRates,
     ItemAlreadyBought,
     ListClosed,
     ListDeleted,
@@ -851,6 +852,232 @@ async def test_buy_item_raises_rate_not_available_when_missing() -> None:
 
     with pytest.raises(RateNotAvailableForDate):
         await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+
+async def test_buy_item_uses_todays_rates_when_no_client_rates_provided() -> None:
+    prod = _product(last_price=Decimal("3.20"), last_price_currency=Currency.usd)
+    bcv, usdt = _default_rates()
+    today = date(2026, 11, 22)
+    service, _, _, catalog, _, _ = _make_service(products=[prod], bcv_rates=bcv, usdt_rates=usdt)
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    bought = await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+    assert bought.item.status == ItemStatus.bought
+    assert catalog.purchase_entries[item_id].bcv_rate == bcv[today]
+    assert catalog.purchase_entries[item_id].usdt_rate == usdt[today]
+
+
+async def test_buy_item_uses_client_rates_without_looking_up_todays_rates() -> None:
+    prod = _product(last_price=Decimal("4.00"), last_price_currency=Currency.usd)
+    service, _, _, catalog, _, _ = _make_service(
+        products=[prod],
+        bcv_rates={},
+        usdt_rates={},
+    )
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+    bcv_date = date(2026, 11, 20)
+    usdt_date = date(2026, 11, 21)
+
+    bought = await service.buy_item(
+        BuyItemInput(
+            list_id=list_id,
+            item_id=item_id,
+            bcv_rate=Decimal("880.12340000"),
+            bcv_rate_date=bcv_date,
+            usdt_rate=Decimal("940.56780000"),
+            usdt_rate_date=usdt_date,
+        )
+    )
+
+    assert bought.item.status == ItemStatus.bought
+    entry = catalog.purchase_entries[item_id]
+    assert entry.bcv_rate == RateSnapshot(value=Decimal("880.12340000"), value_date=bcv_date)
+    assert entry.usdt_rate == RateSnapshot(value=Decimal("940.56780000"), value_date=usdt_date)
+
+
+@pytest.mark.parametrize(
+    "partial_kwargs",
+    [
+        {"bcv_rate": Decimal("880")},
+        {"bcv_rate": Decimal("880"), "bcv_rate_date": date(2026, 11, 20)},
+        {
+            "bcv_rate": Decimal("880"),
+            "bcv_rate_date": date(2026, 11, 20),
+            "usdt_rate": Decimal("940"),
+        },
+        {"usdt_rate": Decimal("940"), "usdt_rate_date": date(2026, 11, 21)},
+    ],
+)
+async def test_buy_item_raises_when_rate_fields_incomplete(
+    partial_kwargs: dict[str, object],
+) -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    with pytest.raises(InvalidPurchaseRates):
+        await service.buy_item(
+            BuyItemInput(
+                list_id=list_id,
+                item_id=item_id,
+                **partial_kwargs,  # type: ignore[arg-type]
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("bcv_rate", "usdt_rate"),
+    [
+        (Decimal("0"), Decimal("940")),
+        (Decimal("-10"), Decimal("940")),
+        (Decimal("880"), Decimal("0")),
+        (Decimal("880"), Decimal("-5")),
+    ],
+)
+async def test_buy_item_raises_when_client_rate_not_positive(
+    bcv_rate: Decimal,
+    usdt_rate: Decimal,
+) -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    with pytest.raises(InvalidPurchaseRates):
+        await service.buy_item(
+            BuyItemInput(
+                list_id=list_id,
+                item_id=item_id,
+                bcv_rate=bcv_rate,
+                bcv_rate_date=date(2026, 11, 20),
+                usdt_rate=usdt_rate,
+                usdt_rate_date=date(2026, 11, 20),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("bcv_date", "usdt_date"),
+    [
+        (date(2026, 11, 23), date(2026, 11, 22)),
+        (date(2026, 11, 22), date(2026, 11, 23)),
+    ],
+)
+async def test_buy_item_raises_when_client_rate_date_after_recorded_on(
+    bcv_date: date,
+    usdt_date: date,
+) -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    with pytest.raises(InvalidPurchaseRates):
+        await service.buy_item(
+            BuyItemInput(
+                list_id=list_id,
+                item_id=item_id,
+                bcv_rate=Decimal("880"),
+                bcv_rate_date=bcv_date,
+                usdt_rate=Decimal("940"),
+                usdt_rate_date=usdt_date,
+            )
+        )
+
+
+async def test_buy_item_correction_keeps_stored_rates_or_replaces_with_client_rates() -> None:
+    day0 = date(2026, 11, 20)
+    day2 = date(2026, 11, 22)
+    bcv = {
+        day0: RateSnapshot(value=Decimal("100.00000000"), value_date=day0),
+        day2: RateSnapshot(value=Decimal("200.00000000"), value_date=day2),
+    }
+    usdt = {
+        day0: RateSnapshot(value=Decimal("120.00000000"), value_date=day0),
+        day2: RateSnapshot(value=Decimal("250.00000000"), value_date=day2),
+    }
+    prod = _product(last_price=Decimal("2.00"), last_price_currency=Currency.usd)
+    service, _, _, catalog, _, clock = _make_service(
+        now=datetime(2026, 11, 20, 14, 0, tzinfo=UTC),
+        products=[prod],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+    clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+    await service.buy_item(
+        BuyItemInput(list_id=list_id, item_id=item_id, price=Decimal("2.50"), currency=Currency.usd)
+    )
+    assert catalog.purchase_entries[item_id].bcv_rate == bcv[day0]
+    assert catalog.purchase_entries[item_id].usdt_rate == usdt[day0]
+
+    # Client rate date after original recorded_on (day0) must fail even on day2
+    with pytest.raises(InvalidPurchaseRates):
+        await service.buy_item(
+            BuyItemInput(
+                list_id=list_id,
+                item_id=item_id,
+                price=Decimal("2.50"),
+                currency=Currency.usd,
+                bcv_rate=Decimal("150"),
+                bcv_rate_date=date(2026, 11, 21),
+                usdt_rate=Decimal("180"),
+                usdt_rate_date=day0,
+            )
+        )
+
+    # Replacing with valid client rates on or before original recorded_on (day0) succeeds
+    await service.buy_item(
+        BuyItemInput(
+            list_id=list_id,
+            item_id=item_id,
+            price=Decimal("2.60"),
+            currency=Currency.usd,
+            bcv_rate=Decimal("105"),
+            bcv_rate_date=date(2026, 11, 19),
+            usdt_rate=Decimal("125"),
+            usdt_rate_date=day0,
+        )
+    )
+    assert catalog.purchase_entries[item_id].bcv_rate == RateSnapshot(
+        value=Decimal("105.00000000"),
+        value_date=date(2026, 11, 19),
+    )
+    assert catalog.purchase_entries[item_id].usdt_rate == RateSnapshot(
+        value=Decimal("125.00000000"),
+        value_date=day0,
+    )
 
 
 # Rule 9: unbuy_item

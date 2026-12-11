@@ -13,6 +13,10 @@ class InvalidItemPrice(BusinessRuleError):  # noqa: N818
     """Raised when a buy price is invalid or missing its currency pair."""
 
 
+class InvalidPurchaseRates(BusinessRuleError):  # noqa: N818
+    """Raised when client purchase rates are incomplete, non-positive, or dated in the future."""
+
+
 class InvalidDaysAhead(BusinessRuleError):  # noqa: N818
     """Raised when recommendation days_ahead is outside the allowed range."""
 

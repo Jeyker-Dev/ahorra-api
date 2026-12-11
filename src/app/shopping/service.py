@@ -46,6 +46,7 @@ from app.shopping.errors import (
     InvalidItemPrice,
     InvalidItemQuantity,
     InvalidListName,
+    InvalidPurchaseRates,
     ItemAlreadyBought,
     ListClosed,
     ListDeleted,
@@ -60,6 +61,7 @@ from app.shopping.errors import (
 
 MONEY_QUANTUM = Decimal("0.01")
 QUANTITY_QUANTUM = Decimal("0.001")
+RATE_QUANTUM = Decimal("0.00000001")
 INTERVAL_QUANTUM = Decimal("0.1")
 DAYS_QUANTUM = Decimal("1")
 
@@ -96,6 +98,44 @@ def _validate_buy_price(price: Decimal | None, currency: Currency | None) -> Dec
     if not price.is_finite() or price <= Decimal("0"):
         raise InvalidItemPrice("Item price must be greater than zero.")
     return _quantize_money(price)
+
+
+def _validate_positive_rate(value: Decimal, field_name: str) -> Decimal:
+    if not value.is_finite() or value <= Decimal("0"):
+        raise InvalidPurchaseRates(f"{field_name} must be greater than zero.")
+    quantized = value.quantize(RATE_QUANTUM, rounding=ROUND_HALF_EVEN)
+    if quantized <= Decimal("0"):
+        raise InvalidPurchaseRates(f"{field_name} must be greater than zero.")
+    return quantized
+
+
+def _validate_client_rates(payload: BuyItemInput) -> tuple[RateSnapshot, RateSnapshot] | None:
+    fields = (
+        payload.bcv_rate,
+        payload.bcv_rate_date,
+        payload.usdt_rate,
+        payload.usdt_rate_date,
+    )
+    if all(field is None for field in fields):
+        return None
+    if any(field is None for field in fields):
+        raise InvalidPurchaseRates(
+            "bcv_rate, bcv_rate_date, usdt_rate, and usdt_rate_date must all be set together."
+        )
+    assert payload.bcv_rate is not None
+    assert payload.bcv_rate_date is not None
+    assert payload.usdt_rate is not None
+    assert payload.usdt_rate_date is not None
+    return (
+        RateSnapshot(
+            value=_validate_positive_rate(payload.bcv_rate, "bcv_rate"),
+            value_date=payload.bcv_rate_date,
+        ),
+        RateSnapshot(
+            value=_validate_positive_rate(payload.usdt_rate, "usdt_rate"),
+            value_date=payload.usdt_rate_date,
+        ),
+    )
 
 
 def _validate_days_ahead(days_ahead: int) -> int:
@@ -306,6 +346,7 @@ class ShoppingService:
     async def buy_item(self, payload: BuyItemInput) -> ShoppingListItemDetail:
         """Mark a list item bought (or correct a bought item) and sync product price history."""
         explicit_price = _validate_buy_price(payload.price, payload.currency)
+        client_rates = _validate_client_rates(payload)
         await self._require_editable_list(payload.list_id)
         item = await self._require_list_item(payload.list_id, payload.item_id)
         product = await self._require_product(item.product_id)
@@ -317,9 +358,9 @@ class ShoppingService:
         )
         now = self._clock.now()
         today = caracas_date(now)
-        bcv, usdt = await self._lookup_rates(today)
-
         recorded_on = caracas_date(item.bought_at) if item.bought_at is not None else today
+        bcv, usdt = await self._resolve_buy_rates(client_rates, item, recorded_on, today)
+
         updated_product = await self._products.record_purchase_price(
             RecordPurchaseInput(
                 product_id=product.id,
@@ -575,6 +616,28 @@ class ShoppingService:
         if product.last_price is None or product.last_price_currency is None:
             raise PriceRequired(f"Product {product.id} has no last_price; price is required.")
         return product.last_price, product.last_price_currency
+
+    async def _resolve_buy_rates(
+        self,
+        client_rates: tuple[RateSnapshot, RateSnapshot] | None,
+        item: ShoppingListItem,
+        recorded_on: date,
+        today: date,
+    ) -> tuple[RateSnapshot, RateSnapshot]:
+        if client_rates is not None:
+            bcv, usdt = client_rates
+            if bcv.value_date > recorded_on or usdt.value_date > recorded_on:
+                raise InvalidPurchaseRates(
+                    "Purchase rate dates must be on or before the purchase recorded_on date."
+                )
+            return bcv, usdt
+
+        if item.bought_at is not None:
+            stored = (await self._products.list_purchase_rates([item.id])).get(item.id)
+            if stored is not None:
+                return stored.bcv_rate, stored.usdt_rate
+
+        return await self._lookup_rates(today)
 
     async def _lookup_rates(self, on: date) -> tuple[RateSnapshot, RateSnapshot]:
         bcv = await self._rates.bcv_in_force(on)
