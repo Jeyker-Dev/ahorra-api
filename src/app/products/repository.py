@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date, datetime
 from uuid import UUID
 
@@ -191,6 +192,13 @@ class SqlAlchemyProductPriceRepository:
         result = await self._session.execute(stmt)
         model = result.scalar_one_or_none()
         return _price_entry_to_domain(model) if model is not None else None
+
+    async def list_by_list_item_ids(self, list_item_ids: Sequence[UUID]) -> list[PriceEntry]:
+        if not list_item_ids:
+            return []
+        stmt = select(ProductPriceModel).where(ProductPriceModel.list_item_id.in_(list_item_ids))
+        result = await self._session.execute(stmt)
+        return [_price_entry_to_domain(model) for model in result.scalars().all()]
 
     async def insert_purchase_if_absent(self, entry: PriceEntry) -> tuple[PriceEntry, bool]:
         stmt = (

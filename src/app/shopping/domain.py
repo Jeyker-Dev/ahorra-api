@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -135,7 +136,10 @@ class BoughtTotals:
 
 @dataclass(frozen=True, slots=True)
 class ListTotals:
-    """Estimated and bought totals for a shopping list with today's rates."""
+    """Estimated (today's rates) and bought (purchase rates) list totals.
+
+    ``bcv_rate`` and ``usdt_rate`` are today's rates used for ``estimated``.
+    """
 
     estimated: EstimatedTotals
     bought: BoughtTotals
@@ -246,6 +250,14 @@ class PurchaseHistoryRef:
 
 
 @dataclass(frozen=True, slots=True)
+class PurchaseRates:
+    """BCV and USDT exchange rates recorded at purchase time for a list item."""
+
+    bcv_rate: RateSnapshot
+    usdt_rate: RateSnapshot
+
+
+@dataclass(frozen=True, slots=True)
 class RecordExpenseInput:
     """Cross-domain payload passed to ExpenseRecorder when closing a list."""
 
@@ -281,6 +293,11 @@ class ProductCatalog(Protocol):
     ) -> ProductSummary: ...
 
     async def list_purchase_refs_for_active_products(self) -> list[PurchaseHistoryRef]: ...
+
+    async def list_purchase_rates(
+        self,
+        list_item_ids: Sequence[UUID],
+    ) -> dict[UUID, PurchaseRates]: ...
 
 
 class ExpenseRecorder(Protocol):

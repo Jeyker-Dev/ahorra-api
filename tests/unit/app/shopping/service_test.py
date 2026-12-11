@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -13,6 +14,7 @@ from app.shopping.domain import (
     ListStatus,
     ProductSummary,
     PurchaseHistoryRef,
+    PurchaseRates,
     RateSnapshot,
     RecordExpenseInput,
     RecordPurchaseInput,
@@ -241,6 +243,20 @@ class _FakeProductCatalog:
             ref for ref in self.extra_refs if self.products[ref.product_id].archived_at is None
         ]
         return from_recorded + from_extra
+
+    async def list_purchase_rates(
+        self,
+        list_item_ids: Sequence[UUID],
+    ) -> dict[UUID, PurchaseRates]:
+        wanted = set(list_item_ids)
+        return {
+            item_id: PurchaseRates(
+                bcv_rate=entry.bcv_rate,
+                usdt_rate=entry.usdt_rate,
+            )
+            for item_id, entry in self.purchase_entries.items()
+            if item_id in wanted
+        }
 
 
 class _FakeExpenseError(Exception):
@@ -953,6 +969,173 @@ async def test_list_totals_with_mixed_currencies_unpriced_and_rounding() -> None
     assert totals.bought.total_ves == Decimal("300.00")
     assert totals.bought.total_usd == Decimal("3.00")
     assert totals.bought.usdt_to_sell == Decimal("2.50")
+
+
+async def test_list_totals_bought_uses_purchase_rate_not_todays_rate() -> None:
+    two_days_ago = date(2026, 11, 20)
+    today = date(2026, 11, 22)
+    bcv = {
+        two_days_ago: RateSnapshot(value=Decimal("100.00000000"), value_date=two_days_ago),
+        today: RateSnapshot(value=Decimal("200.00000000"), value_date=today),
+    }
+    usdt = {
+        two_days_ago: RateSnapshot(value=Decimal("120.00000000"), value_date=two_days_ago),
+        today: RateSnapshot(value=Decimal("240.00000000"), value_date=today),
+    }
+    prod = _product(name="Coffee", last_price=Decimal("2.00"), last_price_currency=Currency.usd)
+    service, _, _, _, _, clock = _make_service(
+        now=datetime(2026, 11, 20, 14, 0, tzinfo=UTC),
+        products=[prod],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(
+            list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1.500")
+        )
+    )
+    await service.buy_item(
+        BuyItemInput(list_id=list_id, item_id=item_id, price=Decimal("2.00"), currency=Currency.usd)
+    )
+
+    clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+    totals = await service.list_totals(list_id)
+
+    assert totals.bought.total_ves == Decimal("300.00")
+    assert totals.bought.total_usd == Decimal("3.00")
+    assert totals.bought.usdt_to_sell == Decimal("2.50")
+
+
+async def test_list_totals_bought_today_keeps_todays_total() -> None:
+    today = date(2026, 11, 22)
+    bcv = {today: RateSnapshot(value=Decimal("200.00000000"), value_date=today)}
+    usdt = {today: RateSnapshot(value=Decimal("250.00000000"), value_date=today)}
+    prod = _product(name="Rice", last_price=Decimal("3.00"), last_price_currency=Currency.usd)
+    service, _, _, _, _, _ = _make_service(
+        now=datetime(2026, 11, 22, 14, 0, tzinfo=UTC),
+        products=[prod],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("2"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+    totals = await service.list_totals(list_id)
+
+    assert totals.bought.total_ves == Decimal("1200.00")
+    assert totals.bought.total_usd == Decimal("6.00")
+    assert totals.bought.usdt_to_sell == Decimal("4.80")
+    assert totals.bcv_rate == bcv[today]
+    assert totals.usdt_rate == usdt[today]
+
+
+async def test_list_totals_estimated_pending_still_uses_todays_rate() -> None:
+    two_days_ago = date(2026, 11, 20)
+    today = date(2026, 11, 22)
+    bcv = {
+        two_days_ago: RateSnapshot(value=Decimal("100.00000000"), value_date=two_days_ago),
+        today: RateSnapshot(value=Decimal("200.00000000"), value_date=today),
+    }
+    usdt = {
+        two_days_ago: RateSnapshot(value=Decimal("120.00000000"), value_date=two_days_ago),
+        today: RateSnapshot(value=Decimal("250.00000000"), value_date=today),
+    }
+    p_bought = _product(name="Coffee", last_price=Decimal("2.00"), last_price_currency=Currency.usd)
+    p_pending = _product(name="Pasta", last_price=Decimal("3.00"), last_price_currency=Currency.usd)
+    service, _, _, _, _, clock = _make_service(
+        now=datetime(2026, 11, 20, 14, 0, tzinfo=UTC),
+        products=[p_bought, p_pending],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    list_id = uuid4()
+    bought_item = uuid4()
+    pending_item = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(
+            list_id=list_id, item_id=bought_item, product_id=p_bought.id, quantity=Decimal("1")
+        )
+    )
+    await service.upsert_item(
+        UpsertItemInput(
+            list_id=list_id, item_id=pending_item, product_id=p_pending.id, quantity=Decimal("1")
+        )
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=bought_item))
+
+    clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+    totals = await service.list_totals(list_id)
+
+    assert totals.estimated.total_ves == Decimal("1000.00")
+    assert totals.estimated.total_usd == Decimal("5.00")
+    assert totals.estimated.usdt_to_sell == Decimal("4.00")
+    assert totals.bcv_rate == bcv[today]
+    assert totals.usdt_rate == usdt[today]
+    assert totals.bought.total_ves == Decimal("200.00")
+    assert totals.bought.total_usd == Decimal("2.00")
+    assert totals.bought.usdt_to_sell == Decimal("1.67")
+
+
+async def test_list_totals_mixed_currency_bought_uses_each_purchase_rate_and_rounds_once() -> None:
+    day0 = date(2026, 11, 20)
+    day1 = date(2026, 11, 21)
+    day2 = date(2026, 11, 22)
+    bcv = {
+        day0: RateSnapshot(value=Decimal("120.00000000"), value_date=day0),
+        day1: RateSnapshot(value=Decimal("180.00000000"), value_date=day1),
+        day2: RateSnapshot(value=Decimal("200.00000000"), value_date=day2),
+    }
+    usdt = {
+        day0: RateSnapshot(value=Decimal("120.00000000"), value_date=day0),
+        day1: RateSnapshot(value=Decimal("180.00000000"), value_date=day1),
+        day2: RateSnapshot(value=Decimal("250.00000000"), value_date=day2),
+    }
+    p1 = _product(name="Bread", last_price=Decimal("100.00"), last_price_currency=Currency.ves)
+    p2 = _product(name="Milk", last_price=Decimal("150.00"), last_price_currency=Currency.ves)
+    p3 = _product(name="Sugar", last_price=Decimal("1.00"), last_price_currency=Currency.usd)
+    service, _, _, _, _, clock = _make_service(
+        now=datetime(2026, 11, 20, 14, 0, tzinfo=UTC),
+        products=[p1, p2, p3],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    list_id = uuid4()
+    i1, i2, i3 = uuid4(), uuid4(), uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=i1, product_id=p1.id, quantity=Decimal("1"))
+    )
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=i2, product_id=p2.id, quantity=Decimal("1"))
+    )
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=i3, product_id=p3.id, quantity=Decimal("1"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=i1))
+
+    clock.current = datetime(2026, 11, 21, 14, 0, tzinfo=UTC)
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=i2))
+
+    clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=i3))
+
+    totals = await service.list_totals(list_id)
+
+    # VES: 100 + 150 + 200 = 450.00
+    # USD: 100/120 (0.8333...) + 150/180 (0.8333...) + 1.00 = 2.6666... -> 2.67
+    # USDT: 100/120 (0.8333...) + 150/180 (0.8333...) + 200/250 (0.80) = 2.4666... -> 2.47
+    assert totals.bought.total_ves == Decimal("450.00")
+    assert totals.bought.total_usd == Decimal("2.67")
+    assert totals.bought.usdt_to_sell == Decimal("2.47")
 
 
 async def test_list_totals_raises_rate_not_available_on_empty_list() -> None:

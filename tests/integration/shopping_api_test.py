@@ -261,6 +261,77 @@ async def test_full_shopping_flow_creates_expense_visible_in_expenses(
         assert rows[0]["note"] == "Shopping list: Sunday Market"
 
 
+async def test_shopping_totals_use_purchase_rate_for_bought_and_todays_rate_for_estimated(
+    migrated_db_url: str,
+) -> None:
+    day0 = date(2026, 11, 20)
+    today = date(2026, 11, 22)
+    clock = _FakeClock(datetime(2026, 11, 20, 14, 0, tzinfo=UTC))
+    await _insert_rate(migrated_db_url, RateKind.bcv, day0, Decimal("100.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, day0, Decimal("120.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.bcv, today, Decimal("200.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, today, Decimal("250.00000000"))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    p_bought, p_pending = uuid4(), uuid4()
+    list_id, i_bought, i_pending = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/products/{p_bought}",
+            json={"name": "Coffee", "unit": "kg", "last_price": "2.00", "currency": "usd"},
+            headers=headers,
+        )
+        await client.put(
+            f"/products/{p_pending}",
+            json={"name": "Pasta", "unit": "kg", "last_price": "3.00", "currency": "usd"},
+            headers=headers,
+        )
+        await client.put(f"/shopping/lists/{list_id}", json={"name": "Market"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{i_bought}",
+            json={"product_id": str(p_bought), "quantity": "1"},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{i_pending}",
+            json={"product_id": str(p_pending), "quantity": "1"},
+            headers=headers,
+        )
+        buy_resp = await client.post(
+            f"/shopping/lists/{list_id}/items/{i_bought}/buy",
+            headers=headers,
+        )
+        assert buy_resp.status_code == 200
+
+        clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+        token_resp = await client.post(
+            "/auth/token",
+            data={"username": "alice@example.com", "password": "correct-horse-12"},
+        )
+        headers = {"Authorization": f"Bearer {token_resp.json()['access_token']}"}
+        totals = await client.get(f"/shopping/lists/{list_id}/totals", headers=headers)
+
+    assert totals.status_code == 200
+    body = totals.json()
+    assert body["bcv_rate"] == {"value": "200.00000000", "value_date": "2026-11-22"}
+    assert body["usdt_rate"] == {"value": "250.00000000", "value_date": "2026-11-22"}
+    assert body["estimated"] == {
+        "total_ves": "1000.00",
+        "total_usd": "5.00",
+        "usdt_to_sell": "4.00",
+        "unpriced_items": 0,
+    }
+    assert body["bought"] == {
+        "total_ves": "200.00",
+        "total_usd": "2.00",
+        "usdt_to_sell": "1.67",
+    }
+
+
 async def test_shopping_list_item_unbuy_delete_and_list_filters(migrated_db_url: str) -> None:
     clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
     await _insert_rate(migrated_db_url, RateKind.bcv, date(2026, 11, 22), Decimal("100.00000000"))

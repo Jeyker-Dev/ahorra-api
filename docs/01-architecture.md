@@ -178,7 +178,7 @@ Reglas entre capas:
 | GET | `/shopping/lists` | Bearer | Lista listas no eliminadas, con filtro opcional `status` |
 | GET | `/shopping/lists/{list_id}` | Bearer | Devuelve una lista no eliminada con sus ítems y datos del producto |
 | DELETE | `/shopping/lists/{list_id}` | Bearer | Borrado lógico idempotente (`deleted_at`) de una lista |
-| GET | `/shopping/lists/{list_id}/totals` | Bearer | Totales estimados y comprados de una lista con las tasas vigentes hoy |
+| GET | `/shopping/lists/{list_id}/totals` | Bearer | Totales estimados (tasas vigentes hoy) y comprados (tasas guardadas en cada compra) de una lista |
 | POST | `/shopping/lists/{list_id}/close` | Bearer | Cierra la lista y registra idempotentemente el gasto en `expenses` |
 | PUT | `/shopping/lists/{list_id}/items/{item_id}` | Bearer | Agrega (201) o actualiza (200) un ítem en una lista abierta |
 | DELETE | `/shopping/lists/{list_id}/items/{item_id}` | Bearer | Elimina físicamente (`204`) un ítem `pending` de una lista abierta |

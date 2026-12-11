@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -115,6 +116,15 @@ class PurchaseEntryRef:
     list_item_id: UUID
 
 
+@dataclass(frozen=True, slots=True)
+class PurchaseEntryRates:
+    """BCV and USDT rates stored on a purchase price entry for a shopping list item."""
+
+    list_item_id: UUID
+    bcv_rate: RateSnapshot
+    usdt_rate: RateSnapshot
+
+
 class RateLookup(Protocol):
     """Port for looking up BCV and USDT exchange rates in force on a given date."""
 
@@ -151,6 +161,8 @@ class ProductPriceRepository(Protocol):
     async def add(self, entry: PriceEntry) -> PriceEntry: ...
 
     async def get_by_list_item_id(self, list_item_id: UUID) -> PriceEntry | None: ...
+
+    async def list_by_list_item_ids(self, list_item_ids: Sequence[UUID]) -> list[PriceEntry]: ...
 
     async def insert_purchase_if_absent(self, entry: PriceEntry) -> tuple[PriceEntry, bool]: ...
 

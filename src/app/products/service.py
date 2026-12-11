@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -13,6 +14,7 @@ from app.products.domain import (
     Product,
     ProductCollaborators,
     ProductInput,
+    PurchaseEntryRates,
     PurchaseEntryRef,
     PurchasePriceInput,
     RateSnapshot,
@@ -279,6 +281,24 @@ class ProductsService:
     async def list_purchase_refs_for_active_products(self) -> list[PurchaseEntryRef]:
         """Return purchase price entry references for all non-archived products."""
         return await self._prices.list_purchase_refs_for_active_products()
+
+    async def list_purchase_rates(
+        self,
+        list_item_ids: Sequence[UUID],
+    ) -> dict[UUID, PurchaseEntryRates]:
+        """Return stored BCV and USDT rate snapshots keyed by shopping list_item_id."""
+        entries = await self._prices.list_by_list_item_ids(list_item_ids)
+        return {
+            entry.list_item_id: PurchaseEntryRates(
+                list_item_id=entry.list_item_id,
+                bcv_rate=RateSnapshot(value=entry.bcv_rate_value, value_date=entry.bcv_rate_date),
+                usdt_rate=RateSnapshot(
+                    value=entry.usdt_rate_value, value_date=entry.usdt_rate_date
+                ),
+            )
+            for entry in entries
+            if entry.list_item_id is not None
+        }
 
     async def _require_product(self, product_id: UUID) -> Product:
         product = await self._products.get_by_id(product_id)

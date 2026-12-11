@@ -208,7 +208,10 @@ class BoughtTotalsOut(BaseModel):
 
 
 class ListTotalsOut(BaseModel):
-    """Public HTTP representation of estimated and bought totals for a shopping list."""
+    """Public HTTP representation of estimated and bought totals for a shopping list.
+
+    ``bcv_rate`` and ``usdt_rate`` are today's rates used for ``estimated`` totals.
+    """
 
     estimated: EstimatedTotalsOut
     bought: BoughtTotalsOut

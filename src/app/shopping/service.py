@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -23,6 +24,7 @@ from app.shopping.domain import (
     ListTotals,
     ProductSummary,
     PurchaseHistoryRef,
+    PurchaseRates,
     RateSnapshot,
     RecommendationItem,
     RecommendationsResult,
@@ -142,10 +144,13 @@ def _compute_estimated_totals(
 
 def _compute_bought_totals(
     items: list[ShoppingListItem],
-    bcv: RateSnapshot,
-    usdt: RateSnapshot,
+    purchase_rates: Mapping[UUID, PurchaseRates],
 ) -> BoughtTotals:
     raw_ves = Decimal("0")
+    raw_usd = Decimal("0")
+    ves_by_bcv: dict[Decimal, Decimal] = defaultdict(Decimal)
+    ves_by_usdt: dict[Decimal, Decimal] = defaultdict(Decimal)
+
     for item in items:
         if (
             item.status != ItemStatus.bought
@@ -153,11 +158,27 @@ def _compute_bought_totals(
             or item.bought_currency is None
         ):
             continue
-        raw_ves += _to_ves(item.bought_price, item.bought_currency, item.quantity, bcv.value)
+        rates = purchase_rates.get(item.id)
+        if rates is None:
+            raise RateNotAvailableForDate(
+                f"No purchase exchange rates are available for item {item.id}."
+            )
+        bcv_val = rates.bcv_rate.value
+        usdt_val = rates.usdt_rate.value
+        line_ves = _to_ves(item.bought_price, item.bought_currency, item.quantity, bcv_val)
+        raw_ves += line_ves
+        if item.bought_currency == Currency.usd:
+            raw_usd += item.bought_price * item.quantity
+        else:
+            ves_by_bcv[bcv_val] += line_ves
+        ves_by_usdt[usdt_val] += line_ves
+
+    raw_usd += sum((ves / rate for rate, ves in ves_by_bcv.items()), Decimal("0"))
+    raw_usdt = sum((ves / rate for rate, ves in ves_by_usdt.items()), Decimal("0"))
     return BoughtTotals(
         total_ves=_quantize_money(raw_ves),
-        total_usd=_quantize_money(raw_ves / bcv.value),
-        usdt_to_sell=_quantize_money(raw_ves / usdt.value),
+        total_usd=_quantize_money(raw_usd),
+        usdt_to_sell=_quantize_money(raw_usdt),
     )
 
 
@@ -348,13 +369,17 @@ class ShoppingService:
         return _item_detail(saved_item, updated_product)
 
     async def list_totals(self, list_id: UUID) -> ListTotals:
-        """Calculate estimated and bought totals for a shopping list using today's rates."""
+        """Compute estimated totals (today's rates) and bought totals (each purchase's rates)."""
         await self._require_non_deleted_list(list_id)
         today = caracas_date(self._clock.now())
         bcv, usdt = await self._lookup_rates(today)
         items = await self._items.list_for_list(list_id)
         products_by_id = (
             {p.id: p for p in await self._products.list_all_products()} if items else {}
+        )
+        bought_item_ids = [item.id for item in items if item.status == ItemStatus.bought]
+        purchase_rates = (
+            await self._products.list_purchase_rates(bought_item_ids) if bought_item_ids else {}
         )
         estimated_rows = [
             (
@@ -366,7 +391,7 @@ class ShoppingService:
         ]
         return ListTotals(
             estimated=_compute_estimated_totals(estimated_rows, bcv, usdt),
-            bought=_compute_bought_totals(items, bcv, usdt),
+            bought=_compute_bought_totals(items, purchase_rates),
             bcv_rate=bcv,
             usdt_rate=usdt,
         )

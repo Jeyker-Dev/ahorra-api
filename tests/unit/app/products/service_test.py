@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -119,6 +120,10 @@ class _InMemoryProductPriceRepository:
             if entry.list_item_id == list_item_id:
                 return entry
         return None
+
+    async def list_by_list_item_ids(self, list_item_ids: Sequence[UUID]) -> list[PriceEntry]:
+        wanted = set(list_item_ids)
+        return [entry for entry in self.entries.values() if entry.list_item_id in wanted]
 
     async def insert_purchase_if_absent(self, entry: PriceEntry) -> tuple[PriceEntry, bool]:
         if entry.list_item_id is not None:
@@ -910,3 +915,30 @@ async def test_record_purchase_price_correcting_most_recent_purchase_updates_las
     assert corrected.last_price == Decimal("13.50")
     assert corrected.last_price_currency == Currency.usd
     assert corrected.updated_at == clock.current
+
+
+async def test_list_purchase_rates_returns_stored_rates_by_list_item_id() -> None:
+    service, _, _, _ = _make_service()
+    product_id = uuid4()
+    item_id = uuid4()
+    bcv = RateSnapshot(value=Decimal("880.00000000"), value_date=date(2026, 11, 15))
+    usdt = RateSnapshot(value=Decimal("930.00000000"), value_date=date(2026, 11, 15))
+
+    await service.upsert_product(ProductInput(id=product_id, name="Oil", unit=Unit.l))
+    await service.record_purchase_price(
+        PurchasePriceInput(
+            product_id=product_id,
+            list_item_id=item_id,
+            price=Decimal("10.00"),
+            currency=Currency.usd,
+            recorded_on=date(2026, 11, 15),
+            bcv_rate=bcv,
+            usdt_rate=usdt,
+        )
+    )
+
+    assert await service.list_purchase_rates([]) == {}
+    rates = await service.list_purchase_rates([item_id, uuid4()])
+    assert list(rates.keys()) == [item_id]
+    assert rates[item_id].bcv_rate == bcv
+    assert rates[item_id].usdt_rate == usdt

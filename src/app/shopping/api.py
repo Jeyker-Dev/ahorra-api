@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -26,6 +27,7 @@ from app.shopping.domain import (
     Currency,
     ProductSummary,
     PurchaseHistoryRef,
+    PurchaseRates,
     RateSnapshot,
     RecordExpenseInput,
     RecordPurchaseInput,
@@ -149,6 +151,25 @@ class _ProductsServiceCatalogAdapter:
             for ref in refs
         ]
 
+    async def list_purchase_rates(
+        self,
+        list_item_ids: Sequence[UUID],
+    ) -> dict[UUID, PurchaseRates]:
+        rates_by_item = await self._products_service.list_purchase_rates(list_item_ids)
+        return {
+            item_id: PurchaseRates(
+                bcv_rate=RateSnapshot(
+                    value=entry.bcv_rate.value,
+                    value_date=entry.bcv_rate.value_date,
+                ),
+                usdt_rate=RateSnapshot(
+                    value=entry.usdt_rate.value,
+                    value_date=entry.usdt_rate.value_date,
+                ),
+            )
+            for item_id, entry in rates_by_item.items()
+        }
+
 
 class _ExpenseServiceRecorderAdapter:
     """Adapter exposing ExpenseService.upsert_expense through ExpenseRecorder."""
@@ -255,7 +276,10 @@ async def get_shopping_list_totals(
     _current_user: Annotated[User, Depends(get_current_user)],
     shopping_service: Annotated[ShoppingService, Depends(get_shopping_service)],
 ) -> ListTotalsOut:
-    """Return estimated and bought totals for a shopping list using today's rates."""
+    """Return estimated totals (today's rates) and bought totals (each purchase's stored rates).
+
+    ``bcv_rate`` and ``usdt_rate`` are today's rates used for the estimated totals.
+    """
     totals = await shopping_service.list_totals(list_id)
     return ListTotalsOut.from_domain(totals)
 
