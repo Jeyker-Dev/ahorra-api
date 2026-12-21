@@ -513,3 +513,42 @@ async def test_sync_existing_goal_receives_kind_when_cursor_is_before_migration(
         async with engine.begin() as conn:
             await conn.execute(text(_TRUNCATE_SQL))
         await engine.dispose()
+
+
+async def test_sync_changes_includes_is_template_on_shopping_lists(
+    migrated_db_url: str,
+) -> None:
+    t0 = datetime(2026, 11, 25, 13, 50, 0, tzinfo=UTC)
+    clock = _FakeClock(t0)
+    app = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    purchase_id = uuid4()
+    template_id = uuid4()
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, t0)
+        assert (
+            await client.put(
+                f"/shopping/lists/{purchase_id}",
+                json={"name": "Weekly Market"},
+                headers=headers,
+            )
+        ).status_code == 201
+        clock.current = t0 + timedelta(seconds=1)
+        assert (
+            await client.put(
+                f"/shopping/lists/{template_id}",
+                json={"name": "Butcher Shop", "is_template": True},
+                headers=headers,
+            )
+        ).status_code == 201
+
+        clock.current = t0 + timedelta(minutes=1)
+        resp = await client.get("/sync/changes", headers=headers)
+        assert resp.status_code == 200
+        lists = resp.json()["shopping_lists"]
+        assert [row["id"] for row in lists] == [str(purchase_id), str(template_id)]
+        assert lists[0]["is_template"] is False
+        assert lists[1]["is_template"] is True

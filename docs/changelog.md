@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-21
+
+- **Fase 3 P1 (Compras) — Flag `is_template` en listas de compras (S5)**: columna `shopping_lists.is_template` (`BOOLEAN NOT NULL DEFAULT false`, backfill a `false` sin alterar `updated_at`), expuesta en `ShoppingList`, `ShoppingListOut`, `ShoppingListDetailOut` y `SyncShoppingListOut` (`GET /sync/changes`). `PUT /shopping/lists/{list_id}` (`ShoppingListUpsertIn`) acepta `is_template` opcional al crear (`false` por defecto) y rechaza con `ListTemplateImmutable` (`422`) intentos explícitos de cambiarlo tras la creación; totales, recomendaciones y cierre de lista mantienen el mismo comportamiento.
+
 ## 2026-12-11
 
 - **Fase 3 F4 (Compras) — Tasas del cliente al comprar (S5)**: `POST /shopping/lists/{list_id}/items/{item_id}/buy` (`BuyItemIn` / `BuyItemInput`) ahora acepta los cuatro campos opcionales `bcv_rate`, `bcv_rate_date`, `usdt_rate` y `usdt_rate_date` (todos juntos o ninguno, tasas `Decimal > 0` y fechas `<= recorded_on` en `America/Caracas`; `InvalidPurchaseRates` `422` en caso contrario). Cuando están presentes, `ShoppingService.buy_item` guarda esas tasas sin consultar las tasas de hoy; cuando faltan en primera compra mantiene el comportamiento anterior (`409` si falta tasa de hoy); y al corregir una compra solo reemplaza las tasas guardadas si la petición incluye tasas.

@@ -33,6 +33,7 @@ class ShoppingListUpsertIn(BaseModel):
     """Request body for creating or renaming a shopping list."""
 
     name: str
+    is_template: bool = False
 
 
 class ShoppingListQuery(BaseModel):
@@ -46,6 +47,7 @@ class ShoppingListOut(BaseModel):
 
     id: UUID
     name: str
+    is_template: bool
     status: ListStatus
     closed_at: datetime | None
     expense_id: UUID | None
@@ -59,6 +61,7 @@ class ShoppingListOut(BaseModel):
         return cls(
             id=shopping_list.id,
             name=shopping_list.name,
+            is_template=shopping_list.is_template,
             status=shopping_list.status,
             closed_at=shopping_list.closed_at,
             expense_id=shopping_list.expense_id,
@@ -138,6 +141,7 @@ class ShoppingListDetailOut(BaseModel):
 
     id: UUID
     name: str
+    is_template: bool
     status: ListStatus
     closed_at: datetime | None
     expense_id: UUID | None
@@ -153,6 +157,7 @@ class ShoppingListDetailOut(BaseModel):
         return cls(
             id=lst.id,
             name=lst.name,
+            is_template=lst.is_template,
             status=lst.status,
             closed_at=lst.closed_at,
             expense_id=lst.expense_id,

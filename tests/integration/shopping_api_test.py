@@ -918,3 +918,202 @@ async def test_buy_item_correction_preserves_or_replaces_rates_via_api(
         assert prices_resp.json()[0]["bcv_rate_date"] == "2026-11-18"
         assert prices_resp.json()[0]["usdt_rate_value"] == "125.00000000"
         assert prices_resp.json()[0]["usdt_rate_date"] == "2026-11-20"
+
+
+async def test_create_shopping_list_defaults_is_template_to_false(migrated_db_url: str) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    list_id = uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        created = await client.put(
+            f"/shopping/lists/{list_id}",
+            json={"name": "Weekly Market"},
+            headers=headers,
+        )
+        assert created.status_code == 201
+        assert created.json()["is_template"] is False
+
+        detail = await client.get(f"/shopping/lists/{list_id}", headers=headers)
+        assert detail.status_code == 200
+        assert detail.json()["is_template"] is False
+
+        lists = await client.get("/shopping/lists", headers=headers)
+        assert lists.status_code == 200
+        assert lists.json()[0]["is_template"] is False
+
+
+async def test_create_shopping_list_with_is_template_true(migrated_db_url: str) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    list_id = uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        created = await client.put(
+            f"/shopping/lists/{list_id}",
+            json={"name": "Butcher Shop", "is_template": True},
+            headers=headers,
+        )
+        assert created.status_code == 201
+        assert created.json()["is_template"] is True
+
+        detail = await client.get(f"/shopping/lists/{list_id}", headers=headers)
+        assert detail.status_code == 200
+        assert detail.json()["is_template"] is True
+
+        lists = await client.get("/shopping/lists", headers=headers)
+        assert lists.status_code == 200
+        assert lists.json()[0]["is_template"] is True
+
+
+async def test_update_shopping_list_rejects_changing_is_template_with_422(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    template_id, purchase_id = uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/shopping/lists/{template_id}",
+            json={"name": "Butcher Shop", "is_template": True},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{purchase_id}",
+            json={"name": "Weekly Market"},
+            headers=headers,
+        )
+
+        # Renaming a template without sending is_template succeeds and preserves True
+        renamed = await client.put(
+            f"/shopping/lists/{template_id}",
+            json={"name": "Corner Butcher"},
+            headers=headers,
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["is_template"] is True
+
+        # Trying to flip template -> False is rejected with 422
+        flip_to_false = await client.put(
+            f"/shopping/lists/{template_id}",
+            json={"name": "Corner Butcher", "is_template": False},
+            headers=headers,
+        )
+        assert flip_to_false.status_code == 422
+
+        # Trying to flip purchase -> True is rejected with 422
+        flip_to_true = await client.put(
+            f"/shopping/lists/{purchase_id}",
+            json={"name": "Weekly Market", "is_template": True},
+            headers=headers,
+        )
+        assert flip_to_true.status_code == 422
+
+        # Stored values remain unchanged
+        assert (await client.get(f"/shopping/lists/{template_id}", headers=headers)).json()[
+            "is_template"
+        ] is True
+        assert (await client.get(f"/shopping/lists/{purchase_id}", headers=headers)).json()[
+            "is_template"
+        ] is False
+
+
+async def test_template_list_totals_and_recommendations_unchanged(
+    migrated_db_url: str,
+) -> None:
+    day0 = date(2026, 11, 10)
+    day7 = date(2026, 11, 17)
+    today = date(2026, 11, 22)
+    clock = _FakeClock(datetime(2026, 11, 10, 14, 0, tzinfo=UTC))
+    await _insert_rate(migrated_db_url, RateKind.bcv, day0, Decimal("100.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, day0, Decimal("120.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.bcv, today, Decimal("200.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, today, Decimal("250.00000000"))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    prod_id, list1_id, list2_id, template_id = uuid4(), uuid4(), uuid4(), uuid4()
+    item1_id, item2_id, tmpl_item_id = uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/products/{prod_id}",
+            json={"name": "Eggs", "unit": "unit", "last_price": "3.00", "currency": "usd"},
+            headers=headers,
+        )
+        await client.put(f"/shopping/lists/{list1_id}", json={"name": "Week 1"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list1_id}/items/{item1_id}",
+            json={"product_id": str(prod_id), "quantity": "1"},
+            headers=headers,
+        )
+        await client.post(f"/shopping/lists/{list1_id}/items/{item1_id}/buy", headers=headers)
+
+        clock.current = datetime(2026, 11, 17, 14, 0, tzinfo=UTC)
+        token2 = await client.post(
+            "/auth/token",
+            data={"username": "alice@example.com", "password": "correct-horse-12"},
+        )
+        headers = {"Authorization": f"Bearer {token2.json()['access_token']}"}
+        await client.put(f"/shopping/lists/{list2_id}", json={"name": "Week 2"}, headers=headers)
+        await client.put(
+            f"/shopping/lists/{list2_id}/items/{item2_id}",
+            json={"product_id": str(prod_id), "quantity": "3"},
+            headers=headers,
+        )
+        await client.post(f"/shopping/lists/{list2_id}/items/{item2_id}/buy", headers=headers)
+
+        clock.current = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+        token3 = await client.post(
+            "/auth/token",
+            data={"username": "alice@example.com", "password": "correct-horse-12"},
+        )
+        headers = {"Authorization": f"Bearer {token3.json()['access_token']}"}
+
+        await client.put(
+            f"/shopping/lists/{template_id}",
+            json={"name": "Eggs Template", "is_template": True},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{template_id}/items/{tmpl_item_id}",
+            json={"product_id": str(prod_id), "quantity": "2"},
+            headers=headers,
+        )
+
+        totals = await client.get(f"/shopping/lists/{template_id}/totals", headers=headers)
+        assert totals.status_code == 200
+        assert totals.json()["estimated"] == {
+            "total_ves": "1200.00",
+            "total_usd": "6.00",
+            "usdt_to_sell": "4.80",
+            "unpriced_items": 0,
+        }
+
+        recs = await client.get(
+            "/shopping/recommendations",
+            params={"days_ahead": 7},
+            headers=headers,
+        )
+        assert recs.status_code == 200
+        body = recs.json()
+        assert len(body["items"]) == 1
+        assert body["items"][0]["avg_interval_days"] == "7.0"
+        assert body["items"][0]["next_due"] == (day7 + timedelta(days=7)).isoformat()
+        assert body["items"][0]["suggested_quantity"] == "2.000"
+        assert body["totals"]["total_usd"] == "6.00"

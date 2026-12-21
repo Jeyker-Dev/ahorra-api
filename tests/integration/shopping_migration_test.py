@@ -277,6 +277,7 @@ async def test_shopping_migration_columns_and_fks(test_database_url: str) -> Non
             assert set(await conn.run_sync(_get_columns, "shopping_lists")) == {
                 "id",
                 "name",
+                "is_template",
                 "status",
                 "closed_at",
                 "expense_id",
@@ -421,6 +422,57 @@ async def test_shopping_lists_and_items_constraints_enforced(test_database_url: 
             with pytest.raises(IntegrityError):
                 await _insert_item(engine, list_id, other_product, **bad_item)
     finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(_TRUNCATE_SQL))
+        await engine.dispose()
+
+
+@pytest.mark.usefixtures("ensure_test_database")
+async def test_shopping_list_is_template_migration_backfills_existing_and_downgrades(
+    test_database_url: str,
+) -> None:
+    prev_revision = "4f6219ffb698"
+    cfg = _alembic_config(test_database_url)
+    await asyncio.to_thread(command.downgrade, cfg, prev_revision)
+
+    engine = create_async_engine(test_database_url)
+    list_id = uuid4()
+    created_at = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO shopping_lists "
+                    "(id, name, status, closed_at, expense_id, deleted_at, created_at, updated_at) "
+                    "VALUES (:id, 'Pre-migration list', 'open', NULL, NULL, NULL, :ts, :ts)"
+                ),
+                {"id": str(list_id), "ts": created_at},
+            )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+        async with engine.connect() as conn:
+            cols = await conn.run_sync(_get_columns, "shopping_lists")
+            assert "is_template" in cols
+            assert cols["is_template"]["nullable"] is False
+            assert cols["is_template"]["default"] is not None
+            row = (
+                await conn.execute(
+                    text("SELECT is_template, updated_at FROM shopping_lists WHERE id = :id"),
+                    {"id": str(list_id)},
+                )
+            ).one()
+            assert row.is_template is False
+            assert row.updated_at == created_at
+
+        await asyncio.to_thread(command.downgrade, cfg, prev_revision)
+
+        async with engine.connect() as conn:
+            cols_after = await conn.run_sync(_get_columns, "shopping_lists")
+            assert "is_template" not in cols_after
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
         async with engine.begin() as conn:
             await conn.execute(text(_TRUNCATE_SQL))
         await engine.dispose()

@@ -243,7 +243,8 @@ async def upsert_shopping_list(
     shopping_service: Annotated[ShoppingService, Depends(get_shopping_service)],
 ) -> ShoppingListOut:
     """Create or idempotently rename an open shopping list."""
-    result = await shopping_service.upsert_list(list_id, body.name)
+    is_template = body.is_template if "is_template" in body.model_fields_set else None
+    result = await shopping_service.upsert_list(list_id, body.name, is_template=is_template)
     response.status_code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
     return ShoppingListOut.from_domain(result.shopping_list)
 

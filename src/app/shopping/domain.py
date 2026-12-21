@@ -58,6 +58,7 @@ class ShoppingList:
     deleted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    is_template: bool = False
 
 
 @dataclass(frozen=True, slots=True)

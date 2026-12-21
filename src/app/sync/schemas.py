@@ -226,6 +226,7 @@ class SyncShoppingListOut(BaseModel):
 
     id: UUID
     name: str
+    is_template: bool
     status: str
     closed_at: datetime | None
     expense_id: UUID | None
@@ -239,6 +240,7 @@ class SyncShoppingListOut(BaseModel):
         return cls(
             id=row.id,
             name=row.name,
+            is_template=row.is_template,
             status=row.status,
             closed_at=row.closed_at,
             expense_id=row.expense_id,

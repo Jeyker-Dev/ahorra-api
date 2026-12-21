@@ -51,6 +51,7 @@ from app.shopping.errors import (
     ListClosed,
     ListDeleted,
     ListItemNotFound,
+    ListTemplateImmutable,
     NothingBought,
     PriceRequired,
     ProductArchived,
@@ -241,14 +242,22 @@ class ShoppingService:
         self._rates = collaborators.rates
         self._clock = collaborators.clock
 
-    async def upsert_list(self, list_id: UUID, name: str) -> UpsertListResult:
+    async def upsert_list(
+        self,
+        list_id: UUID,
+        name: str,
+        *,
+        is_template: bool | None = None,
+    ) -> UpsertListResult:
         """Create or idempotently rename an open shopping list."""
         normalized_name = _validate_list_name(name)
         now = self._clock.now()
 
         existing = await self._lists.get_by_id(list_id)
         if existing is not None:
-            return await self._update_existing_list(existing, normalized_name, now)
+            return await self._update_existing_list(
+                existing, normalized_name, now, is_template=is_template
+            )
 
         candidate = ShoppingList(
             id=list_id,
@@ -259,10 +268,13 @@ class ShoppingService:
             deleted_at=None,
             created_at=now,
             updated_at=now,
+            is_template=bool(is_template),
         )
         saved, inserted = await self._lists.insert_if_absent(candidate)
         if not inserted:
-            return await self._update_existing_list(saved, normalized_name, now)
+            return await self._update_existing_list(
+                saved, normalized_name, now, is_template=is_template
+            )
         return UpsertListResult(shopping_list=saved, created=True)
 
     async def list_lists(self, status: ListStatus | None = None) -> list[ShoppingList]:
@@ -564,11 +576,17 @@ class ShoppingService:
         existing: ShoppingList,
         normalized_name: str,
         now: datetime,
+        *,
+        is_template: bool | None = None,
     ) -> UpsertListResult:
         if existing.deleted_at is not None:
             raise ListDeleted(f"Shopping list {existing.id} has been deleted.")
         if existing.status == ListStatus.closed:
             raise ListClosed(f"Shopping list {existing.id} is closed.")
+        if is_template is not None and is_template != existing.is_template:
+            raise ListTemplateImmutable(
+                f"Shopping list {existing.id} is_template cannot be changed after creation."
+            )
         if existing.name == normalized_name:
             return UpsertListResult(shopping_list=existing, created=False)
         saved = await self._lists.update(replace(existing, name=normalized_name, updated_at=now))

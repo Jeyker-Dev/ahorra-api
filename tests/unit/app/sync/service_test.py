@@ -330,6 +330,7 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
     shopping_list = SyncShoppingList(
         id=uuid4(),
         name="Market",
+        is_template=True,
         status="open",
         closed_at=None,
         expense_id=None,
@@ -406,7 +407,9 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
     assert result.goals == [goal]
     assert result.goal_contributions == [contribution]
     assert result.tombstones == [tombstone_included]
-    assert SyncChangesOut.from_domain(result).goals[0].kind == "investment"
+    out = SyncChangesOut.from_domain(result)
+    assert out.goals[0].kind == "investment"
+    assert out.shopping_lists[0].is_template is True
 
 
 async def test_window_bounds_since_exclusive_until_inclusive() -> None:

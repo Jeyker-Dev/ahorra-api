@@ -203,6 +203,7 @@ class _ShoppingSyncAdapter:
             SyncShoppingList(
                 id=r.id,
                 name=r.name,
+                is_template=r.is_template,
                 status=r.status.value,
                 closed_at=r.closed_at,
                 expense_id=r.expense_id,

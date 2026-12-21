@@ -31,6 +31,7 @@ def _list_to_domain(model: ShoppingListModel) -> ShoppingList:
         deleted_at=model.deleted_at,
         created_at=model.created_at,
         updated_at=model.updated_at,
+        is_template=model.is_template,
     )
 
 
@@ -77,6 +78,7 @@ class SqlAlchemyShoppingListRepository:
             .values(
                 id=shopping_list.id,
                 name=shopping_list.name,
+                is_template=shopping_list.is_template,
                 status=shopping_list.status.value,
                 closed_at=shopping_list.closed_at,
                 expense_id=shopping_list.expense_id,

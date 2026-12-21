@@ -128,6 +128,7 @@ class SyncShoppingList:
 
     id: UUID
     name: str
+    is_template: bool
     status: str
     closed_at: datetime | None
     expense_id: UUID | None

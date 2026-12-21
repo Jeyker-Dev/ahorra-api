@@ -61,5 +61,9 @@ class ListDeleted(BusinessRuleError):  # noqa: N818
     """Raised when attempting to modify a soft-deleted shopping list."""
 
 
+class ListTemplateImmutable(BusinessRuleError):  # noqa: N818
+    """Raised when attempting to change is_template of an existing shopping list."""
+
+
 class RateNotAvailableForDate(BusinessRuleError):  # noqa: N818
     """Raised when BCV or USDT rate is not available for the target date."""

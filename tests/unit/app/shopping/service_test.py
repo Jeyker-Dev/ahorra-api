@@ -35,6 +35,7 @@ from app.shopping.errors import (
     ListClosed,
     ListDeleted,
     ListItemNotFound,
+    ListTemplateImmutable,
     NothingBought,
     PriceRequired,
     ProductArchived,
@@ -407,6 +408,7 @@ async def test_upsert_list_creates_normalizes_and_is_idempotent() -> None:
     created = await service.upsert_list(list_id, "  Weekly Market  ")
     assert created.created is True
     assert created.shopping_list.name == "Weekly Market"
+    assert created.shopping_list.is_template is False
     assert created.shopping_list.status == ListStatus.open
     assert created.shopping_list.created_at == clock.current
 
@@ -419,7 +421,43 @@ async def test_upsert_list_creates_normalizes_and_is_idempotent() -> None:
     renamed = await service.upsert_list(list_id, "Weekend Market")
     assert renamed.created is False
     assert renamed.shopping_list.name == "Weekend Market"
+    assert renamed.shopping_list.is_template is False
     assert renamed.shopping_list.updated_at == clock.current
+
+
+async def test_upsert_list_creates_template_when_is_template_true() -> None:
+    service, _, _, _, _, _ = _make_service()
+    list_id = uuid4()
+
+    created = await service.upsert_list(list_id, "Butcher Shop", is_template=True)
+
+    assert created.created is True
+    assert created.shopping_list.name == "Butcher Shop"
+    assert created.shopping_list.is_template is True
+
+    renamed = await service.upsert_list(list_id, "Corner Butcher")
+    assert renamed.created is False
+    assert renamed.shopping_list.name == "Corner Butcher"
+    assert renamed.shopping_list.is_template is True
+
+
+async def test_upsert_list_rejects_changing_is_template() -> None:
+    service, _, _, _, _, _ = _make_service()
+    template_id = uuid4()
+    purchase_id = uuid4()
+    await service.upsert_list(template_id, "Butcher Shop", is_template=True)
+    await service.upsert_list(purchase_id, "Weekly Market")
+
+    with pytest.raises(ListTemplateImmutable):
+        await service.upsert_list(template_id, "Butcher Shop", is_template=False)
+
+    with pytest.raises(ListTemplateImmutable):
+        await service.upsert_list(purchase_id, "Weekly Market", is_template=True)
+
+    stored_template = await service.get_list(template_id)
+    stored_purchase = await service.get_list(purchase_id)
+    assert stored_template.shopping_list.is_template is True
+    assert stored_purchase.shopping_list.is_template is False
 
 
 async def test_upsert_list_raises_invalid_list_name() -> None:
@@ -1374,6 +1412,42 @@ async def test_list_totals_raises_rate_not_available_on_empty_list() -> None:
         await service.list_totals(list_id)
 
 
+async def test_list_totals_unchanged_for_template_list_with_items() -> None:
+    today = date(2026, 11, 22)
+    bcv = {today: RateSnapshot(value=Decimal("100.00000000"), value_date=today)}
+    usdt = {today: RateSnapshot(value=Decimal("120.00000000"), value_date=today)}
+    p_usd = _product(name="Coffee", last_price=Decimal("2.50"), last_price_currency=Currency.usd)
+    p_ves = _product(name="Bread", last_price=Decimal("150.00"), last_price_currency=Currency.ves)
+    service, _, _, _, _, _ = _make_service(
+        products=[p_usd, p_ves],
+        bcv_rates=bcv,
+        usdt_rates=usdt,
+    )
+    purchase_id = uuid4()
+    template_id = uuid4()
+    await service.upsert_list(purchase_id, "Market")
+    await service.upsert_list(template_id, "Market Template", is_template=True)
+    for target_id in (purchase_id, template_id):
+        await service.upsert_item(
+            UpsertItemInput(
+                list_id=target_id, item_id=uuid4(), product_id=p_usd.id, quantity=Decimal("1.500")
+            )
+        )
+        await service.upsert_item(
+            UpsertItemInput(
+                list_id=target_id, item_id=uuid4(), product_id=p_ves.id, quantity=Decimal("2.000")
+            )
+        )
+
+    purchase_totals = await service.list_totals(purchase_id)
+    template_totals = await service.list_totals(template_id)
+
+    assert template_totals == purchase_totals
+    assert template_totals.estimated.total_ves == Decimal("675.00")
+    assert template_totals.estimated.total_usd == Decimal("6.75")
+    assert template_totals.estimated.usdt_to_sell == Decimal("5.62")
+
+
 # Rule 11: close_list
 
 
@@ -1632,3 +1706,74 @@ async def test_recommendations_raises_rate_not_available() -> None:
 
     with pytest.raises(RateNotAvailableForDate):
         await service.recommendations()
+
+
+async def test_recommendations_unchanged_with_template_list_present() -> None:
+    now = datetime(2026, 11, 22, 14, 0, tzinfo=UTC)
+    prod = _product(name="Milk", last_price=Decimal("2.00"), last_price_currency=Currency.usd)
+    closed_list = ShoppingList(
+        id=uuid4(),
+        name="Bought",
+        status=ListStatus.closed,
+        closed_at=now,
+        expense_id=uuid4(),
+        deleted_at=None,
+        created_at=now,
+        updated_at=now,
+        is_template=False,
+    )
+    template_list = ShoppingList(
+        id=uuid4(),
+        name="Supermarket Template",
+        status=ListStatus.open,
+        closed_at=None,
+        expense_id=None,
+        deleted_at=None,
+        created_at=now,
+        updated_at=now,
+        is_template=True,
+    )
+    i1 = ShoppingListItem(
+        id=uuid4(),
+        list_id=closed_list.id,
+        product_id=prod.id,
+        quantity=Decimal("2.000"),
+        status=ItemStatus.bought,
+        bought_price=Decimal("2.00"),
+        bought_currency=Currency.usd,
+        bought_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    i2 = replace(i1, id=uuid4(), quantity=Decimal("4.000"))
+    template_pending = ShoppingListItem(
+        id=uuid4(),
+        list_id=template_list.id,
+        product_id=prod.id,
+        quantity=Decimal("10.000"),
+        status=ItemStatus.pending,
+        bought_price=None,
+        bought_currency=None,
+        bought_at=None,
+        created_at=now,
+        updated_at=now,
+    )
+    refs = [
+        PurchaseHistoryRef(prod.id, date(2026, 11, 11), i1.id),
+        PurchaseHistoryRef(prod.id, date(2026, 11, 18), i2.id),
+    ]
+    service, _, _, _, _, _ = _build_service(
+        _ServiceSeed(
+            now=now,
+            lists=[closed_list, template_list],
+            items=[i1, i2, template_pending],
+            products=[prod],
+            purchase_refs=refs,
+        )
+    )
+
+    result = await service.recommendations(days_ahead=7)
+
+    assert len(result.items) == 1
+    assert result.items[0].suggested_quantity == Decimal("3.000")
+    assert result.totals.total_usd == Decimal("6.00")

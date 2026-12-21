@@ -136,6 +136,7 @@ Decisión de base: ADR-003.
 |---|---|---|
 | `id` | `UUID` | Clave primaria, generada por el cliente (offline-first) |
 | `name` | `VARCHAR(80)` | `CHECK (char_length(btrim(name)) BETWEEN 1 AND 80)` |
+| `is_template` | `BOOLEAN` | `NOT NULL DEFAULT false`; backfill a `false` en listas existentes |
 | `status` | `VARCHAR(16)` | `CHECK (status IN ('open', 'closed'))` |
 | `closed_at` | `TIMESTAMPTZ` | UTC; `NULL` si `open`, obligatorio si `closed` (CHECK compuesto con `expense_id`) |
 | `expense_id` | `UUID` | FK opcional a `expenses.id`, `ON DELETE RESTRICT`; `NULL` si `open`, obligatorio si `closed` |
