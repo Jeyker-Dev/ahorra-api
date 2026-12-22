@@ -1117,3 +1117,101 @@ async def test_template_list_totals_and_recommendations_unchanged(
         assert body["items"][0]["next_due"] == (day7 + timedelta(days=7)).isoformat()
         assert body["items"][0]["suggested_quantity"] == "2.000"
         assert body["totals"]["total_usd"] == "6.00"
+
+
+async def test_close_template_with_bought_items_returns_409_and_creates_no_expense(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    await _insert_rate(migrated_db_url, RateKind.bcv, date(2026, 11, 22), Decimal("100.00000000"))
+    await _insert_rate(migrated_db_url, RateKind.usdt, date(2026, 11, 22), Decimal("120.00000000"))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    cat_id, prod_id, list_id, item_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/expenses/categories/{cat_id}",
+            json={"name": "Groceries"},
+            headers=headers,
+        )
+        await client.put(
+            f"/products/{prod_id}",
+            json={"name": "Meat", "unit": "kg", "last_price": "8.00", "currency": "usd"},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{list_id}",
+            json={"name": "Butcher Template", "is_template": True},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{list_id}/items/{item_id}",
+            json={"product_id": str(prod_id), "quantity": "1"},
+            headers=headers,
+        )
+        assert (
+            await client.post(
+                f"/shopping/lists/{list_id}/items/{item_id}/buy",
+                headers=headers,
+            )
+        ).status_code == 200
+
+        close_resp = await client.post(
+            f"/shopping/lists/{list_id}/close",
+            json={"category_id": str(cat_id)},
+            headers=headers,
+        )
+        assert close_resp.status_code == 409
+
+        detail = await client.get(f"/shopping/lists/{list_id}", headers=headers)
+        assert detail.status_code == 200
+        assert detail.json()["status"] == "open"
+        assert detail.json()["expense_id"] is None
+
+        expenses = await client.get(
+            "/expenses",
+            params={"from": "2026-11-22", "to": "2026-11-22"},
+            headers=headers,
+        )
+        assert expenses.status_code == 200
+        assert expenses.json() == []
+
+
+async def test_close_template_without_bought_items_returns_409(
+    migrated_db_url: str,
+) -> None:
+    clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
+    application = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+    cat_id, list_id = uuid4(), uuid4()
+
+    async with (
+        application.router.lifespan_context(application),
+        AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, clock.current)
+        await client.put(
+            f"/expenses/categories/{cat_id}",
+            json={"name": "Groceries"},
+            headers=headers,
+        )
+        await client.put(
+            f"/shopping/lists/{list_id}",
+            json={"name": "Empty Template", "is_template": True},
+            headers=headers,
+        )
+
+        close_resp = await client.post(
+            f"/shopping/lists/{list_id}/close",
+            json={"category_id": str(cat_id)},
+            headers=headers,
+        )
+        assert close_resp.status_code == 409
+
+        detail = await client.get(f"/shopping/lists/{list_id}", headers=headers)
+        assert detail.status_code == 200
+        assert detail.json()["status"] == "open"
+        assert detail.json()["expense_id"] is None

@@ -58,6 +58,7 @@ from app.shopping.errors import (
     ProductNotFound,
     RateNotAvailableForDate,
     ShoppingListNotFound,
+    TemplateNotClosable,
 )
 
 MONEY_QUANTUM = Decimal("0.01")
@@ -454,6 +455,10 @@ class ShoppingService:
         existing = await self._require_list_record(payload.list_id)
         if existing.deleted_at is not None:
             raise ListDeleted(f"Shopping list {payload.list_id} has been deleted.")
+        if existing.is_template:
+            raise TemplateNotClosable(
+                f"Shopping list {payload.list_id} is a template and cannot be closed."
+            )
         if existing.status == ListStatus.closed:
             return existing
 

@@ -65,5 +65,9 @@ class ListTemplateImmutable(BusinessRuleError):  # noqa: N818
     """Raised when attempting to change is_template of an existing shopping list."""
 
 
+class TemplateNotClosable(BusinessRuleError):  # noqa: N818
+    """Raised when attempting to close a shopping list template."""
+
+
 class RateNotAvailableForDate(BusinessRuleError):  # noqa: N818
     """Raised when BCV or USDT rate is not available for the target date."""

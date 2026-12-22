@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-22
+
+- **Fase 3 P3 (Compras) — Rechazar cierre de plantillas (S8)**: `POST /shopping/lists/{list_id}/close` ahora lanza `TemplateNotClosable` (`409`) si la lista tiene `is_template = true`, dejándola abierta y sin crear gasto (el chequeo corre después de `deleted_at` y antes de `status == closed` / `NothingBought`).
+
 ## 2026-12-21
 
 - **Fase 3 P1 (Compras) — Flag `is_template` en listas de compras (S5)**: columna `shopping_lists.is_template` (`BOOLEAN NOT NULL DEFAULT false`, backfill a `false` sin alterar `updated_at`), expuesta en `ShoppingList`, `ShoppingListOut`, `ShoppingListDetailOut` y `SyncShoppingListOut` (`GET /sync/changes`). `PUT /shopping/lists/{list_id}` (`ShoppingListUpsertIn`) acepta `is_template` opcional al crear (`false` por defecto) y rechaza con `ListTemplateImmutable` (`422`) intentos explícitos de cambiarlo tras la creación; totales, recomendaciones y cierre de lista mantienen el mismo comportamiento.

@@ -42,6 +42,7 @@ from app.shopping.errors import (
     ProductNotFound,
     RateNotAvailableForDate,
     ShoppingListNotFound,
+    TemplateNotClosable,
 )
 from app.shopping.service import ShoppingService
 
@@ -1589,6 +1590,41 @@ async def test_close_list_raises_list_deleted() -> None:
 
     with pytest.raises(ListDeleted):
         await service.close_list(CloseListInput(list_id=list_id, category_id=uuid4()))
+
+
+async def test_close_list_rejects_template_with_bought_items() -> None:
+    prod = _product()
+    service, list_repo, _, _, expenses, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Butcher Template", is_template=True)
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+    with pytest.raises(TemplateNotClosable):
+        await service.close_list(CloseListInput(list_id=list_id, category_id=uuid4()))
+
+    assert list_repo.items[list_id].status == ListStatus.open
+    assert list_repo.items[list_id].expense_id is None
+    assert expenses.recorded == {}
+
+
+async def test_close_list_rejects_template_without_bought_items_before_nothing_bought() -> None:
+    prod = _product()
+    service, list_repo, _, _, expenses, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    await service.upsert_list(list_id, "Butcher Template", is_template=True)
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=uuid4(), product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    with pytest.raises(TemplateNotClosable):
+        await service.close_list(CloseListInput(list_id=list_id, category_id=uuid4()))
+
+    assert list_repo.items[list_id].status == ListStatus.open
+    assert expenses.recorded == {}
 
 
 # Rule 13: recommendations

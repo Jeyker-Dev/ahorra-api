@@ -95,6 +95,7 @@ from app.shopping.errors import (
     PriceRequired,
     ProductArchived,
     ShoppingListNotFound,
+    TemplateNotClosable,
 )
 from app.shopping.errors import (
     ProductNotFound as ShoppingProductNotFound,
@@ -187,6 +188,7 @@ def _register_shopping_error_handlers(application: FastAPI) -> None:
         (ItemAlreadyBought, status.HTTP_409_CONFLICT),
         (ListClosed, status.HTTP_409_CONFLICT),
         (ListDeleted, status.HTTP_409_CONFLICT),
+        (TemplateNotClosable, status.HTTP_409_CONFLICT),
         (ShoppingRateNotAvailableForDate, status.HTTP_409_CONFLICT),
         (InvalidListName, status.HTTP_422_UNPROCESSABLE_CONTENT),
         (InvalidItemQuantity, status.HTTP_422_UNPROCESSABLE_CONTENT),
