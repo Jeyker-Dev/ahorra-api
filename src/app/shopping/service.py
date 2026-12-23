@@ -51,7 +51,7 @@ from app.shopping.errors import (
     ListClosed,
     ListDeleted,
     ListItemNotFound,
-    ListTemplateImmutable,
+    ListWithBoughtItemsNotTemplate,
     NothingBought,
     PriceRequired,
     ProductArchived,
@@ -588,13 +588,23 @@ class ShoppingService:
             raise ListDeleted(f"Shopping list {existing.id} has been deleted.")
         if existing.status == ListStatus.closed:
             raise ListClosed(f"Shopping list {existing.id} is closed.")
-        if is_template is not None and is_template != existing.is_template:
-            raise ListTemplateImmutable(
-                f"Shopping list {existing.id} is_template cannot be changed after creation."
-            )
-        if existing.name == normalized_name:
+        next_is_template = existing.is_template if is_template is None else is_template
+        if next_is_template and not existing.is_template:
+            items = await self._items.list_for_list(existing.id)
+            if any(item.status == ItemStatus.bought for item in items):
+                raise ListWithBoughtItemsNotTemplate(
+                    f"Shopping list {existing.id} has bought items and cannot become a template."
+                )
+        if existing.name == normalized_name and next_is_template == existing.is_template:
             return UpsertListResult(shopping_list=existing, created=False)
-        saved = await self._lists.update(replace(existing, name=normalized_name, updated_at=now))
+        saved = await self._lists.update(
+            replace(
+                existing,
+                name=normalized_name,
+                is_template=next_is_template,
+                updated_at=now,
+            )
+        )
         return UpsertListResult(shopping_list=saved, created=False)
 
     async def _update_existing_item(

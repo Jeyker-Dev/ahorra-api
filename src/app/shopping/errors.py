@@ -61,8 +61,8 @@ class ListDeleted(BusinessRuleError):  # noqa: N818
     """Raised when attempting to modify a soft-deleted shopping list."""
 
 
-class ListTemplateImmutable(BusinessRuleError):  # noqa: N818
-    """Raised when attempting to change is_template of an existing shopping list."""
+class ListWithBoughtItemsNotTemplate(BusinessRuleError):  # noqa: N818
+    """Raised when a shopping list with bought items is turned into a template."""
 
 
 class TemplateNotClosable(BusinessRuleError):  # noqa: N818

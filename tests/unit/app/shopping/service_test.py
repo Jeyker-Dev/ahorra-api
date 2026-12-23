@@ -35,7 +35,7 @@ from app.shopping.errors import (
     ListClosed,
     ListDeleted,
     ListItemNotFound,
-    ListTemplateImmutable,
+    ListWithBoughtItemsNotTemplate,
     NothingBought,
     PriceRequired,
     ProductArchived,
@@ -442,23 +442,37 @@ async def test_upsert_list_creates_template_when_is_template_true() -> None:
     assert renamed.shopping_list.is_template is True
 
 
-async def test_upsert_list_rejects_changing_is_template() -> None:
+async def test_upsert_list_turns_template_into_list_and_back_when_empty() -> None:
     service, _, _, _, _, _ = _make_service()
-    template_id = uuid4()
-    purchase_id = uuid4()
-    await service.upsert_list(template_id, "Butcher Shop", is_template=True)
-    await service.upsert_list(purchase_id, "Weekly Market")
+    list_id = uuid4()
+    await service.upsert_list(list_id, "Butcher Shop", is_template=True)
 
-    with pytest.raises(ListTemplateImmutable):
-        await service.upsert_list(template_id, "Butcher Shop", is_template=False)
+    as_list = await service.upsert_list(list_id, "Butcher Shop", is_template=False)
+    assert as_list.created is False
+    assert as_list.shopping_list.is_template is False
 
-    with pytest.raises(ListTemplateImmutable):
-        await service.upsert_list(purchase_id, "Weekly Market", is_template=True)
+    as_template = await service.upsert_list(list_id, "Butcher Shop", is_template=True)
+    assert as_template.shopping_list.is_template is True
+    stored = await service.get_list(list_id)
+    assert stored.shopping_list.is_template is True
 
-    stored_template = await service.get_list(template_id)
-    stored_purchase = await service.get_list(purchase_id)
-    assert stored_template.shopping_list.is_template is True
-    assert stored_purchase.shopping_list.is_template is False
+
+async def test_upsert_list_rejects_turning_list_with_bought_items_into_template() -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id))
+
+    with pytest.raises(ListWithBoughtItemsNotTemplate):
+        await service.upsert_list(list_id, "Market", is_template=True)
+
+    stored = await service.get_list(list_id)
+    assert stored.shopping_list.is_template is False
 
 
 async def test_upsert_list_raises_invalid_list_name() -> None:

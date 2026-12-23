@@ -90,7 +90,7 @@ from app.shopping.errors import (
     ListClosed,
     ListDeleted,
     ListItemNotFound,
-    ListTemplateImmutable,
+    ListWithBoughtItemsNotTemplate,
     NothingBought,
     PriceRequired,
     ProductArchived,
@@ -197,7 +197,7 @@ def _register_shopping_error_handlers(application: FastAPI) -> None:
         (InvalidDaysAhead, status.HTTP_422_UNPROCESSABLE_CONTENT),
         (PriceRequired, status.HTTP_422_UNPROCESSABLE_CONTENT),
         (NothingBought, status.HTTP_422_UNPROCESSABLE_CONTENT),
-        (ListTemplateImmutable, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        (ListWithBoughtItemsNotTemplate, status.HTTP_422_UNPROCESSABLE_CONTENT),
     )
     for exc_type, status_code in mappings:
         application.add_exception_handler(exc_type, _make_detail_handler(status_code))

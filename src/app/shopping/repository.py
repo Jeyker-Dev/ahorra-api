@@ -104,6 +104,7 @@ class SqlAlchemyShoppingListRepository:
         if model is None:
             raise ShoppingListNotFound(f"Shopping list {shopping_list.id} was not found.")
         model.name = shopping_list.name
+        model.is_template = shopping_list.is_template
         model.status = shopping_list.status.value
         model.closed_at = shopping_list.closed_at
         model.expense_id = shopping_list.expense_id

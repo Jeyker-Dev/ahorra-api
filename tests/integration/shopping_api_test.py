@@ -974,7 +974,7 @@ async def test_create_shopping_list_with_is_template_true(migrated_db_url: str) 
         assert lists.json()[0]["is_template"] is True
 
 
-async def test_update_shopping_list_rejects_changing_is_template_with_422(
+async def test_update_shopping_list_converts_template_kind_when_no_bought_items(
     migrated_db_url: str,
 ) -> None:
     clock = _FakeClock(datetime(2026, 11, 22, 14, 0, tzinfo=UTC))
@@ -997,7 +997,7 @@ async def test_update_shopping_list_rejects_changing_is_template_with_422(
             headers=headers,
         )
 
-        # Renaming a template without sending is_template succeeds and preserves True
+        # Renaming without sending is_template preserves the stored kind
         renamed = await client.put(
             f"/shopping/lists/{template_id}",
             json={"name": "Corner Butcher"},
@@ -1006,29 +1006,30 @@ async def test_update_shopping_list_rejects_changing_is_template_with_422(
         assert renamed.status_code == 200
         assert renamed.json()["is_template"] is True
 
-        # Trying to flip template -> False is rejected with 422
-        flip_to_false = await client.put(
+        # A template can become a regular list
+        as_list = await client.put(
             f"/shopping/lists/{template_id}",
             json={"name": "Corner Butcher", "is_template": False},
             headers=headers,
         )
-        assert flip_to_false.status_code == 422
+        assert as_list.status_code == 200
+        assert as_list.json()["is_template"] is False
 
-        # Trying to flip purchase -> True is rejected with 422
-        flip_to_true = await client.put(
+        # A list with no bought items can become a template
+        as_template = await client.put(
             f"/shopping/lists/{purchase_id}",
             json={"name": "Weekly Market", "is_template": True},
             headers=headers,
         )
-        assert flip_to_true.status_code == 422
+        assert as_template.status_code == 200
+        assert as_template.json()["is_template"] is True
 
-        # Stored values remain unchanged
         assert (await client.get(f"/shopping/lists/{template_id}", headers=headers)).json()[
             "is_template"
-        ] is True
+        ] is False
         assert (await client.get(f"/shopping/lists/{purchase_id}", headers=headers)).json()[
             "is_template"
-        ] is False
+        ] is True
 
 
 async def test_template_list_totals_and_recommendations_unchanged(
