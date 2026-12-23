@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, PlainSerializer
+from pydantic import AwareDatetime, BaseModel, PlainSerializer
 
 from app.shopping.domain import (
     DEFAULT_RECOMMENDATION_DAYS_AHEAD,
@@ -87,6 +87,7 @@ class BuyItemIn(BaseModel):
     bcv_rate_date: date | None = None
     usdt_rate: Decimal | None = None
     usdt_rate_date: date | None = None
+    bought_at: AwareDatetime | None = None
 
 
 class CloseListIn(BaseModel):

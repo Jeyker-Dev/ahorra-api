@@ -9,6 +9,10 @@ class InvalidItemQuantity(BusinessRuleError):  # noqa: N818
     """Raised when a shopping list item quantity is not strictly positive."""
 
 
+class BoughtAtInFuture(BusinessRuleError):  # noqa: N818
+    """Raised when a client reports a purchase moment later than the server clock allows."""
+
+
 class InvalidItemPrice(BusinessRuleError):  # noqa: N818
     """Raised when a buy price is invalid or missing its currency pair."""
 

@@ -80,6 +80,7 @@ from app.rates.sources import (
 )
 from app.shopping.api import router as shopping_router
 from app.shopping.errors import (
+    BoughtAtInFuture,
     DuplicateListItem,
     InvalidDaysAhead,
     InvalidItemPrice,
@@ -197,7 +198,8 @@ def _register_shopping_error_handlers(application: FastAPI) -> None:
         (InvalidDaysAhead, status.HTTP_422_UNPROCESSABLE_CONTENT),
         (PriceRequired, status.HTTP_422_UNPROCESSABLE_CONTENT),
         (NothingBought, status.HTTP_422_UNPROCESSABLE_CONTENT),
-        (ListWithBoughtItemsNotTemplate, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        (ListWithBoughtItemsNotTemplate, status.HTTP_409_CONFLICT),
+        (BoughtAtInFuture, status.HTTP_422_UNPROCESSABLE_CONTENT),
     )
     for exc_type, status_code in mappings:
         application.add_exception_handler(exc_type, _make_detail_handler(status_code))

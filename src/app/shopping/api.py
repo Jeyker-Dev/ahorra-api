@@ -357,6 +357,7 @@ async def buy_shopping_list_item(
             bcv_rate_date=payload.bcv_rate_date,
             usdt_rate=payload.usdt_rate,
             usdt_rate_date=payload.usdt_rate_date,
+            bought_at=payload.bought_at,
         )
     )
     return ShoppingListItemOut.from_detail(item)

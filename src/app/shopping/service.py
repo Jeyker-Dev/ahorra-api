@@ -41,6 +41,7 @@ from app.shopping.domain import (
     UpsertListResult,
 )
 from app.shopping.errors import (
+    BoughtAtInFuture,
     DuplicateListItem,
     InvalidDaysAhead,
     InvalidItemPrice,
@@ -66,6 +67,7 @@ QUANTITY_QUANTUM = Decimal("0.001")
 RATE_QUANTUM = Decimal("0.00000001")
 INTERVAL_QUANTUM = Decimal("0.1")
 DAYS_QUANTUM = Decimal("1")
+BOUGHT_AT_CLOCK_SKEW = timedelta(minutes=5)
 
 
 def _quantize_money(value: Decimal) -> Decimal:
@@ -356,6 +358,27 @@ class ShoppingService:
             raise ItemAlreadyBought(f"Item {item_id} has already been bought.")
         await self._items.delete_by_id(item_id)
 
+    @staticmethod
+    def _resolve_purchase_moment(
+        item: ShoppingListItem,
+        reported: datetime | None,
+        now: datetime,
+    ) -> datetime:
+        """Keep the first purchase moment; otherwise prefer the device's time.
+
+        A correction keeps the original moment so it never moves an old purchase.
+        A reported time later than the server clock allows is refused.
+        """
+        if item.bought_at is not None:
+            return item.bought_at
+        if reported is None:
+            return now
+        if reported > now + BOUGHT_AT_CLOCK_SKEW:
+            raise BoughtAtInFuture(
+                f"Purchase time {reported.isoformat()} is later than the server clock allows."
+            )
+        return reported
+
     async def buy_item(self, payload: BuyItemInput) -> ShoppingListItemDetail:
         """Mark a list item bought (or correct a bought item) and sync product price history."""
         explicit_price = _validate_buy_price(payload.price, payload.currency)
@@ -371,7 +394,8 @@ class ShoppingService:
         )
         now = self._clock.now()
         today = caracas_date(now)
-        recorded_on = caracas_date(item.bought_at) if item.bought_at is not None else today
+        purchase_moment = self._resolve_purchase_moment(item, payload.bought_at, now)
+        recorded_on = caracas_date(purchase_moment)
         bcv, usdt = await self._resolve_buy_rates(client_rates, item, recorded_on, today)
 
         updated_product = await self._products.record_purchase_price(
@@ -385,14 +409,13 @@ class ShoppingService:
                 usdt_rate=usdt,
             )
         )
-        bought_at = item.bought_at if item.bought_at is not None else now
         saved_item = await self._items.update(
             replace(
                 item,
                 status=ItemStatus.bought,
                 bought_price=target_price,
                 bought_currency=target_currency,
-                bought_at=bought_at,
+                bought_at=purchase_moment,
                 updated_at=now,
             )
         )

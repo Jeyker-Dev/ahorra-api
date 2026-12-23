@@ -38,6 +38,6 @@ Para mantener commits por repositorio sin una unidad de trabajo compartida, toda
 - `POST /shopping/lists/{list_id}/close`: cierra la lista y crea el gasto asociado (`200`).
 - `PUT /shopping/lists/{list_id}/items/{item_id}`: agrega (`201`) o actualiza (`200`) un ítem.
 - `DELETE /shopping/lists/{list_id}/items/{item_id}`: elimina físicamente un ítem pendiente (`204`).
-- `POST /shopping/lists/{list_id}/items/{item_id}/buy`: marca o corrige compra (`200`, cuerpo opcional).
+- `POST /shopping/lists/{list_id}/items/{item_id}/buy`: marca o corrige compra (`200`, cuerpo opcional). Acepta `bought_at` opcional (hora del dispositivo al comprar sin conexión) en la primera compra; si se envía más de 5 minutos después de la hora del servidor, responde `422` (`BoughtAtInFuture`). Las correcciones conservan el `bought_at` original.
 - `POST /shopping/lists/{list_id}/items/{item_id}/unbuy`: revierte compra a pendiente (`200`).
 - `GET /shopping/recommendations?days_ahead=7`: productos recomendados y totales estimados.

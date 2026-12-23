@@ -221,6 +221,7 @@ class BuyItemInput:
     bcv_rate_date: date | None = None
     usdt_rate: Decimal | None = None
     usdt_rate_date: date | None = None
+    bought_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

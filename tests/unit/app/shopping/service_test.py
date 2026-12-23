@@ -25,6 +25,7 @@ from app.shopping.domain import (
     UpsertItemInput,
 )
 from app.shopping.errors import (
+    BoughtAtInFuture,
     DuplicateListItem,
     InvalidDaysAhead,
     InvalidItemPrice,
@@ -655,6 +656,70 @@ async def test_upsert_item_creates_and_updates_quantity() -> None:
     )
     assert updated.created is False
     assert updated.item.item.quantity == Decimal("2.000")
+
+
+async def test_buy_item_keeps_device_purchase_moment_for_first_purchase() -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    device_moment = datetime(2026, 11, 21, 23, 30, tzinfo=UTC)
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    bought = await service.buy_item(
+        BuyItemInput(list_id=list_id, item_id=item_id, bought_at=device_moment)
+    )
+
+    assert bought.item.bought_at == device_moment
+
+
+async def test_buy_item_refuses_purchase_moment_later_than_server_clock() -> None:
+    prod = _product()
+    service, _, _, _, _, clock = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+
+    with pytest.raises(BoughtAtInFuture):
+        await service.buy_item(
+            BuyItemInput(
+                list_id=list_id,
+                item_id=item_id,
+                bought_at=clock.current + timedelta(hours=1),
+            )
+        )
+
+    stored = await service.get_list(list_id)
+    assert stored.items[0].item.status == ItemStatus.pending
+
+
+async def test_buy_item_correction_keeps_the_first_purchase_moment() -> None:
+    prod = _product()
+    service, _, _, _, _, _ = _make_service(products=[prod])
+    list_id = uuid4()
+    item_id = uuid4()
+    first_moment = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+    await service.upsert_list(list_id, "Market")
+    await service.upsert_item(
+        UpsertItemInput(list_id=list_id, item_id=item_id, product_id=prod.id, quantity=Decimal("1"))
+    )
+    await service.buy_item(BuyItemInput(list_id=list_id, item_id=item_id, bought_at=first_moment))
+
+    corrected = await service.buy_item(
+        BuyItemInput(
+            list_id=list_id,
+            item_id=item_id,
+            bought_at=datetime(2026, 11, 21, 9, 0, tzinfo=UTC),
+        )
+    )
+
+    assert corrected.item.bought_at == first_moment
 
 
 async def test_upsert_item_allows_quantity_change_on_bought_item() -> None:
