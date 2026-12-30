@@ -11,7 +11,7 @@ _VALID_ENTITIES_SQL = (
     "entity IN ("
     "'income_rules', 'income_occurrences', 'expense_categories', 'expenses', "
     "'products', 'product_prices', 'shopping_lists', 'shopping_list_items', "
-    "'goals', 'goal_contributions'"
+    "'goals', 'goal_contributions', 'accounts', 'account_balances'"
     ")"
 )
 

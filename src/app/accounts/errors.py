@@ -11,3 +11,7 @@ class InvalidAccountBalanceAmount(BusinessRuleError):  # noqa: N818
 
 class AccountCurrencyMismatch(BusinessRuleError):  # noqa: N818
     """Raised when a recorded balance currency does not match its account currency."""
+
+
+class AccountNotFound(BusinessRuleError):  # noqa: N818
+    """Raised when an account does not exist or has been deleted."""

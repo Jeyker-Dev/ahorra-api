@@ -6,6 +6,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from app.accounts.models import AccountBalanceModel, AccountModel
 from app.auth.models import RefreshTokenModel
 from app.config import get_settings
 from app.db import Base
@@ -32,6 +33,8 @@ _MODELS = (
     ShoppingListItemModel,
     GoalModel,
     GoalContributionModel,
+    AccountModel,
+    AccountBalanceModel,
     SyncTombstoneModel,
 )
 

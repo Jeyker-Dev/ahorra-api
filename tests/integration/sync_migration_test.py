@@ -90,7 +90,7 @@ async def test_sync_migration_upgrade_backfill_and_downgrade(test_database_url: 
                 },
             )
 
-        await asyncio.to_thread(command.upgrade, cfg, "head")
+        await asyncio.to_thread(command.upgrade, cfg, "9c4f2a8b1d0e")
 
         async with engine.connect() as conn:
             assert "sync_tombstones" in await conn.run_sync(_get_table_names)

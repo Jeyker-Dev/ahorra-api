@@ -23,6 +23,8 @@ class SyncEntity(StrEnum):
     shopping_list_items = "shopping_list_items"
     goals = "goals"
     goal_contributions = "goal_contributions"
+    accounts = "accounts"
+    account_balances = "account_balances"
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +192,40 @@ class SyncGoalContribution:
 
 
 @dataclass(frozen=True, slots=True)
+class SyncAccount:
+    """Raw stored accounts row for sync."""
+
+    id: UUID
+    name: str
+    kind: str
+    currency: str
+    deleted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SyncAccountBalance:
+    """Raw stored account_balances snapshot row for sync."""
+
+    id: UUID
+    account_id: UUID
+    amount: Decimal
+    currency: str
+    recorded_on: date
+    bcv_rate_value: Decimal | None
+    bcv_rate_date: date | None
+    usdt_rate_value: Decimal | None
+    usdt_rate_date: date | None
+    created_at: datetime
+
+    @property
+    def updated_at(self) -> datetime:
+        """Expose created_at as the change timestamp for immutable snapshots."""
+        return self.created_at
+
+
+@dataclass(frozen=True, slots=True)
 class Tombstone:
     """Hard-deletion tombstone recorded for incremental sync."""
 
@@ -213,6 +249,8 @@ class SyncChangesResult:
     shopping_list_items: list[SyncShoppingListItem]
     goals: list[SyncGoal]
     goal_contributions: list[SyncGoalContribution]
+    accounts: list[SyncAccount]
+    account_balances: list[SyncAccountBalance]
     tombstones: list[Tombstone]
 
 
@@ -306,6 +344,22 @@ class GoalsSyncSource(Protocol):
     ) -> list[SyncGoalContribution]: ...
 
 
+class AccountsSyncSource(Protocol):
+    """Cross-domain port reading changed account entities from AccountsService."""
+
+    async def list_accounts_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccount]: ...
+
+    async def list_balances_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccountBalance]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SyncCollaborators:
     """Grouped collaborators injected into SyncService."""
@@ -315,5 +369,6 @@ class SyncCollaborators:
     products: ProductsSyncSource
     shopping: ShoppingSyncSource
     goals: GoalsSyncSource
+    accounts: AccountsSyncSource
     tombstones: SyncTombstoneRepository
     clock: Clock

@@ -8,6 +8,8 @@ import pytest
 
 from app.sync.domain import (
     SYNC_SAFETY_LAG,
+    SyncAccount,
+    SyncAccountBalance,
     SyncCollaborators,
     SyncEntity,
     SyncExpense,
@@ -174,6 +176,30 @@ class _FakeGoalsSource:
         return _filter_window(self.contributions, since, until)
 
 
+class _FakeAccountsSource:
+    def __init__(
+        self,
+        accounts: list[SyncAccount] | None = None,
+        balances: list[SyncAccountBalance] | None = None,
+    ) -> None:
+        self.accounts = accounts or []
+        self.balances = balances or []
+
+    async def list_accounts_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccount]:
+        return _filter_window(self.accounts, since, until)
+
+    async def list_balances_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccountBalance]:
+        return _filter_window(self.balances, since, until)
+
+
 class _FakeTombstoneRepository:
     def __init__(self, tombstones: list[Tombstone] | None = None) -> None:
         self.tombstones = tombstones or []
@@ -235,6 +261,7 @@ class _FakeSyncDataset:
     products: _FakeProductsSource = field(default_factory=_FakeProductsSource)
     shopping: _FakeShoppingSource = field(default_factory=_FakeShoppingSource)
     goals: _FakeGoalsSource = field(default_factory=_FakeGoalsSource)
+    accounts: _FakeAccountsSource = field(default_factory=_FakeAccountsSource)
     tombstones: list[Tombstone] = field(default_factory=list)
 
 
@@ -251,6 +278,7 @@ def _make_service(
             products=data.products,
             shopping=data.shopping,
             goals=data.goals,
+            accounts=data.accounts,
             tombstones=_FakeTombstoneRepository(data.tombstones),
             clock=_FakeClock(now),
         )
@@ -367,6 +395,27 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
         created_at=expected_until - timedelta(minutes=1),
         updated_at=expected_until,
     )
+    account = SyncAccount(
+        id=uuid4(),
+        name="Binance",
+        kind="binance",
+        currency="usd",
+        deleted_at=None,
+        created_at=expected_until - timedelta(minutes=5),
+        updated_at=expected_until,
+    )
+    account_balance = SyncAccountBalance(
+        id=uuid4(),
+        account_id=account.id,
+        amount=Decimal("250.00"),
+        currency="usd",
+        recorded_on=date(2026, 11, 25),
+        bcv_rate_value=Decimal("900.00000000"),
+        bcv_rate_date=date(2026, 11, 25),
+        usdt_rate_value=None,
+        usdt_rate_date=None,
+        created_at=expected_until,
+    )
     tombstone_included = Tombstone(
         entity=SyncEntity.income_occurrences,
         id=uuid4(),
@@ -389,6 +438,7 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
             ),
             shopping=_FakeShoppingSource(lists=[shopping_list], items=[list_item]),
             goals=_FakeGoalsSource(goals=[goal], contributions=[contribution]),
+            accounts=_FakeAccountsSource(accounts=[account], balances=[account_balance]),
             tombstones=[tombstone_included, tombstone_too_recent],
         ),
     )
@@ -406,10 +456,14 @@ async def test_first_sync_returns_snapshot_up_to_until_with_safety_lag() -> None
     assert result.shopping_list_items == [list_item]
     assert result.goals == [goal]
     assert result.goal_contributions == [contribution]
+    assert result.accounts == [account]
+    assert result.account_balances == [account_balance]
     assert result.tombstones == [tombstone_included]
     out = SyncChangesOut.from_domain(result)
     assert out.goals[0].kind == "investment"
     assert out.shopping_lists[0].is_template is True
+    assert out.accounts[0].kind == "binance"
+    assert out.account_balances[0].amount == Decimal("250.00")
 
 
 async def test_window_bounds_since_exclusive_until_inclusive() -> None:
@@ -575,6 +629,8 @@ async def test_empty_sync_schema_preserves_all_keys_as_empty_arrays_and_decimal_
         "shopping_list_items",
         "goals",
         "goal_contributions",
+        "accounts",
+        "account_balances",
         "tombstones",
     }
     assert payload["next_cursor"] == "2026-11-25T14:00:00Z"

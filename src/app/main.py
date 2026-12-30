@@ -4,6 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from app.accounts.api import router as accounts_router
+from app.accounts.errors import (
+    AccountCurrencyMismatch,
+    AccountNotFound,
+    InvalidAccountBalanceAmount,
+    InvalidAccountName,
+)
 from app.auth.api import router as auth_router
 from app.auth.errors import InvalidCredentials, InvalidRefreshToken, RefreshTokenReused
 from app.auth.passwords import PasswordHasher
@@ -225,6 +232,17 @@ def _register_goal_error_handlers(application: FastAPI) -> None:
         application.add_exception_handler(exc_type, _make_detail_handler(status_code))
 
 
+def _register_account_error_handlers(application: FastAPI) -> None:
+    mappings: tuple[tuple[type[Exception], int], ...] = (
+        (AccountNotFound, status.HTTP_404_NOT_FOUND),
+        (InvalidAccountName, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        (InvalidAccountBalanceAmount, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        (AccountCurrencyMismatch, status.HTTP_422_UNPROCESSABLE_CONTENT),
+    )
+    for exc_type, status_code in mappings:
+        application.add_exception_handler(exc_type, _make_detail_handler(status_code))
+
+
 def _register_sync_error_handlers(application: FastAPI) -> None:
     application.add_exception_handler(
         InvalidSyncCursor,
@@ -274,6 +292,7 @@ def create_app(
     _register_product_error_handlers(application)
     _register_shopping_error_handlers(application)
     _register_goal_error_handlers(application)
+    _register_account_error_handlers(application)
     _register_sync_error_handlers(application)
     application.include_router(health_router)
     application.include_router(auth_router)
@@ -284,6 +303,7 @@ def create_app(
     application.include_router(products_router)
     application.include_router(shopping_router)
     application.include_router(goals_router)
+    application.include_router(accounts_router)
     application.include_router(sync_router)
     return application
 

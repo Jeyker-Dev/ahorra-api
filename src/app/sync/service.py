@@ -61,6 +61,7 @@ class SyncService:
         self._products = collaborators.products
         self._shopping = collaborators.shopping
         self._goals = collaborators.goals
+        self._accounts = collaborators.accounts
         self._tombstones = collaborators.tombstones
         self._clock = collaborators.clock
 
@@ -92,6 +93,8 @@ class SyncService:
             parsed_since,
             until,
         )
+        accounts = await self._accounts.list_accounts_changed_between(parsed_since, until)
+        account_balances = await self._accounts.list_balances_changed_between(parsed_since, until)
         raw_tombstones = await self._tombstones.list_changed_between(parsed_since, until)
 
         tombstones_by_key = {(t.entity, t.id): t for t in raw_tombstones}
@@ -156,6 +159,18 @@ class SyncService:
             goal_contributions=_filter_rows_against_tombstones(
                 SyncEntity.goal_contributions,
                 goal_contributions,
+                tombstones_by_key,
+                superseded,
+            ),
+            accounts=_filter_rows_against_tombstones(
+                SyncEntity.accounts,
+                accounts,
+                tombstones_by_key,
+                superseded,
+            ),
+            account_balances=_filter_rows_against_tombstones(
+                SyncEntity.account_balances,
+                account_balances,
                 tombstones_by_key,
                 superseded,
             ),

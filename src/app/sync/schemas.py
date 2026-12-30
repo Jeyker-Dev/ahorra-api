@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, PlainSerializer
 
 from app.sync.domain import (
+    SyncAccount,
+    SyncAccountBalance,
     SyncChangesResult,
     SyncEntity,
     SyncExpense,
@@ -351,6 +353,62 @@ class SyncGoalContributionOut(BaseModel):
         )
 
 
+class SyncAccountOut(BaseModel):
+    """Raw stored accounts row in sync payload."""
+
+    id: UUID
+    name: str
+    kind: str
+    currency: str
+    deleted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_domain(cls, row: SyncAccount) -> Self:
+        """Build schema from SyncAccount."""
+        return cls(
+            id=row.id,
+            name=row.name,
+            kind=row.kind,
+            currency=row.currency,
+            deleted_at=row.deleted_at,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+
+class SyncAccountBalanceOut(BaseModel):
+    """Raw stored account_balances snapshot row in sync payload."""
+
+    id: UUID
+    account_id: UUID
+    amount: DecimalStr
+    currency: str
+    recorded_on: date
+    bcv_rate_value: DecimalStr | None
+    bcv_rate_date: date | None
+    usdt_rate_value: DecimalStr | None
+    usdt_rate_date: date | None
+    created_at: datetime
+
+    @classmethod
+    def from_domain(cls, row: SyncAccountBalance) -> Self:
+        """Build schema from SyncAccountBalance."""
+        return cls(
+            id=row.id,
+            account_id=row.account_id,
+            amount=row.amount,
+            currency=row.currency,
+            recorded_on=row.recorded_on,
+            bcv_rate_value=row.bcv_rate_value,
+            bcv_rate_date=row.bcv_rate_date,
+            usdt_rate_value=row.usdt_rate_value,
+            usdt_rate_date=row.usdt_rate_date,
+            created_at=row.created_at,
+        )
+
+
 class SyncTombstoneOut(BaseModel):
     """Hard-deletion tombstone in sync payload."""
 
@@ -382,6 +440,8 @@ class SyncChangesOut(BaseModel):
     shopping_list_items: list[SyncShoppingListItemOut]
     goals: list[SyncGoalOut]
     goal_contributions: list[SyncGoalContributionOut]
+    accounts: list[SyncAccountOut]
+    account_balances: list[SyncAccountBalanceOut]
     tombstones: list[SyncTombstoneOut]
 
     @classmethod
@@ -406,6 +466,10 @@ class SyncChangesOut(BaseModel):
             goals=[SyncGoalOut.from_domain(r) for r in result.goals],
             goal_contributions=[
                 SyncGoalContributionOut.from_domain(r) for r in result.goal_contributions
+            ],
+            accounts=[SyncAccountOut.from_domain(r) for r in result.accounts],
+            account_balances=[
+                SyncAccountBalanceOut.from_domain(r) for r in result.account_balances
             ],
             tombstones=[SyncTombstoneOut.from_domain(t) for t in result.tombstones],
         )

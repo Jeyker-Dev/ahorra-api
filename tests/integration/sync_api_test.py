@@ -20,8 +20,8 @@ from app.rates.domain import ExchangeRate, RateKind, RateOrigin, RateStatus
 TEST_JWT_SECRET = "test-secret-key-with-at-least-32-chars"
 
 _TRUNCATE_SQL = (
-    "TRUNCATE TABLE sync_tombstones, goal_contributions, goals, product_prices, "
-    "shopping_list_items, shopping_lists, products, expenses, expense_categories, "
+    "TRUNCATE TABLE sync_tombstones, account_balances, accounts, goal_contributions, goals, "
+    "product_prices, shopping_list_items, shopping_lists, products, expenses, expense_categories, "
     "income_occurrences, income_rules, exchange_rates, refresh_tokens, users CASCADE"
 )
 
@@ -306,6 +306,8 @@ async def test_sync_changes_boundary_until_soft_deleted_archived_ended_and_no_du
             "shopping_list_items",
             "goals",
             "goal_contributions",
+            "accounts",
+            "account_balances",
             "tombstones",
         ):
             assert second_data[key] == []
@@ -552,3 +554,116 @@ async def test_sync_changes_includes_is_template_on_shopping_lists(
         assert [row["id"] for row in lists] == [str(purchase_id), str(template_id)]
         assert lists[0]["is_template"] is False
         assert lists[1]["is_template"] is True
+
+
+async def test_sync_changes_returns_accounts_balances_and_tombstones(
+    migrated_db_url: str,
+) -> None:
+    real_now = datetime.now(UTC)
+    t0 = real_now - timedelta(minutes=10)
+    clock = _FakeClock(t0)
+    app = create_app(settings=_make_settings(migrated_db_url), clock=clock)
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        headers = await _create_auth_header(migrated_db_url, client, t0)
+        today = date(2026, 12, 29)
+        await _insert_rate(migrated_db_url, RateKind.bcv, today, Decimal("50.00000000"), t0)
+        await _insert_rate(migrated_db_url, RateKind.usdt, today, Decimal("55.00000000"), t0)
+
+        acc_active = (
+            await client.post(
+                "/accounts",
+                json={"name": "Binance USD", "kind": "binance", "currency": "usd"},
+                headers=headers,
+            )
+        ).json()
+        acc_deleted = (
+            await client.post(
+                "/accounts",
+                json={"name": "Old Cash", "kind": "cash", "currency": "usd"},
+                headers=headers,
+            )
+        ).json()
+
+        clock.current = t0 + timedelta(seconds=10)
+        bal = (
+            await client.post(
+                f"/accounts/{acc_active['id']}/balances",
+                json={"amount": "320.50", "currency": "usd", "recorded_on": today.isoformat()},
+                headers=headers,
+            )
+        ).json()
+        assert (
+            await client.delete(f"/accounts/{acc_deleted['id']}", headers=headers)
+        ).status_code == 200
+
+        # Hard-delete an account and a balance to exercise the tombstone triggers
+        engine = create_async_engine(migrated_db_url)
+        hard_acc_id = uuid4()
+        hard_bal_id = uuid4()
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO accounts "
+                        "(id, name, kind, currency, deleted_at, created_at, updated_at) "
+                        "VALUES (:id, 'Temp', 'bank', 'ves', NULL, :ts, :ts)"
+                    ),
+                    {"id": str(hard_acc_id), "ts": t0},
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO account_balances "
+                        "(id, account_id, amount, currency, recorded_on, "
+                        "bcv_rate_value, bcv_rate_date, usdt_rate_value, "
+                        "usdt_rate_date, created_at) "
+                        "VALUES (:id, :account_id, 10.00, 'ves', :d, NULL, NULL, NULL, NULL, :ts)"
+                    ),
+                    {"id": str(hard_bal_id), "account_id": str(hard_acc_id), "d": today, "ts": t0},
+                )
+                await conn.execute(
+                    text("DELETE FROM account_balances WHERE id = :id"),
+                    {"id": str(hard_bal_id)},
+                )
+                await conn.execute(
+                    text("DELETE FROM accounts WHERE id = :id"),
+                    {"id": str(hard_acc_id)},
+                )
+        finally:
+            await engine.dispose()
+
+        # First pull inside window
+        clock.current = datetime.now(UTC) + timedelta(minutes=2)
+        first = await client.get("/sync/changes", headers=headers)
+        assert first.status_code == 200
+        body = first.json()
+
+        accounts_by_id = {row["id"]: row for row in body["accounts"]}
+        assert set(accounts_by_id) == {acc_active["id"], acc_deleted["id"]}
+        assert accounts_by_id[acc_active["id"]]["deleted_at"] is None
+        assert accounts_by_id[acc_deleted["id"]]["deleted_at"] is not None
+
+        assert [row["id"] for row in body["account_balances"]] == [bal["id"]]
+        assert body["account_balances"][0]["amount"] == "320.50"
+        assert body["account_balances"][0]["bcv_rate_value"] == "50.00000000"
+        assert body["account_balances"][0]["usdt_rate_value"] == "55.00000000"
+        assert "updated_at" not in body["account_balances"][0]
+
+        tombstones = {(t["entity"], t["id"]) for t in body["tombstones"]}
+        assert ("accounts", str(hard_acc_id)) in tombstones
+        assert ("account_balances", str(hard_bal_id)) in tombstones
+
+        # Subsequent pull with next_cursor excludes already-seen rows
+        clock.current = datetime.now(UTC) + timedelta(minutes=4)
+        second = await client.get(
+            "/sync/changes",
+            params={"since": body["next_cursor"]},
+            headers=headers,
+        )
+        assert second.status_code == 200
+        assert second.json()["accounts"] == []
+        assert second.json()["account_balances"] == []
+        assert second.json()["tombstones"] == []

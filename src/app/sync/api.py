@@ -5,6 +5,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.accounts.api import get_accounts_service
+from app.accounts.service import AccountsService
 from app.auth.dependencies import get_current_user
 from app.clock import Clock
 from app.expenses.api import get_expense_service
@@ -19,6 +21,8 @@ from app.rates.api import get_rates_service
 from app.shopping.api import get_shopping_service
 from app.shopping.service import ShoppingService
 from app.sync.domain import (
+    SyncAccount,
+    SyncAccountBalance,
     SyncCollaborators,
     SyncExpense,
     SyncExpenseCategory,
@@ -292,6 +296,52 @@ class _GoalsSyncAdapter:
         ]
 
 
+class _AccountsSyncAdapter:
+    def __init__(self, service: AccountsService) -> None:
+        self._service = service
+
+    async def list_accounts_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccount]:
+        rows = await self._service.list_accounts_changed_between(since, until)
+        return [
+            SyncAccount(
+                id=r.id,
+                name=r.name,
+                kind=r.kind.value,
+                currency=r.currency.value,
+                deleted_at=r.deleted_at,
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+            for r in rows
+        ]
+
+    async def list_balances_changed_between(
+        self,
+        since: datetime | None,
+        until: datetime,
+    ) -> list[SyncAccountBalance]:
+        rows = await self._service.list_balances_changed_between(since, until)
+        return [
+            SyncAccountBalance(
+                id=r.id,
+                account_id=r.account_id,
+                amount=r.amount,
+                currency=r.currency.value,
+                recorded_on=r.recorded_on,
+                bcv_rate_value=r.bcv_rate_value,
+                bcv_rate_date=r.bcv_rate_date,
+                usdt_rate_value=r.usdt_rate_value,
+                usdt_rate_date=r.usdt_rate_date,
+                created_at=r.created_at,
+            )
+            for r in rows
+        ]
+
+
 async def get_sync_session(request: Request) -> AsyncIterator[AsyncSession]:
     """Yield an isolated REPEATABLE READ session separate from get_current_user's session."""
     session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
@@ -318,6 +368,7 @@ def get_sync_service(
         rates_service,
     )
     goals_service = get_goals_service(request, session, rates_service)
+    accounts_service = get_accounts_service(request, session, rates_service)
 
     return SyncService(
         collaborators=SyncCollaborators(
@@ -326,6 +377,7 @@ def get_sync_service(
             products=_ProductsSyncAdapter(products_service),
             shopping=_ShoppingSyncAdapter(shopping_service),
             goals=_GoalsSyncAdapter(goals_service),
+            accounts=_AccountsSyncAdapter(accounts_service),
             tombstones=SqlAlchemySyncTombstoneRepository(session),
             clock=clock,
         )
