@@ -71,6 +71,27 @@ async def test_account_balances_without_usdt_is_zero() -> None:
     assert await _client(fake).get_account_balances() == Decimal("0")
 
 
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "enableInternalTransfer",
+        "permitsUniversalTransfer",
+        "enableMargin",
+        "enableFutures",
+        "enableVanillaOptions",
+        "enableFixApiTrade",
+        "enablePortfolioMarginTrading",
+    ],
+)
+async def test_api_restrictions_missing_a_permission_field_is_refused(missing: str) -> None:
+    payload = restrictions_payload()
+    del payload[missing]
+    fake = FakeBinance(restrictions=payload)
+
+    with pytest.raises(BinanceRequestFailed):
+        await _client(fake).get_api_restrictions()
+
+
 async def test_api_restrictions_are_parsed() -> None:
     fake = FakeBinance(restrictions=restrictions_payload(enableWithdrawals=True))
 

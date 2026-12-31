@@ -67,14 +67,12 @@ class BinanceClient:
         payload = await self._signed_get(RESTRICTIONS_PATH)
         try:
             return ApiRestrictions(
-                ip_restrict=_flag(payload, "ipRestrict", required=True),
-                enable_reading=_flag(payload, "enableReading", required=True),
-                enable_withdrawals=_flag(payload, "enableWithdrawals", required=True),
+                ip_restrict=_flag(payload, "ipRestrict"),
+                enable_reading=_flag(payload, "enableReading"),
+                enable_withdrawals=_flag(payload, "enableWithdrawals"),
                 enable_internal_transfer=_flag(payload, "enableInternalTransfer"),
                 permits_universal_transfer=_flag(payload, "permitsUniversalTransfer"),
-                enable_spot_and_margin_trading=_flag(
-                    payload, "enableSpotAndMarginTrading", required=True
-                ),
+                enable_spot_and_margin_trading=_flag(payload, "enableSpotAndMarginTrading"),
                 enable_margin=_flag(payload, "enableMargin"),
                 enable_futures=_flag(payload, "enableFutures"),
                 enable_vanilla_options=_flag(payload, "enableVanillaOptions"),
@@ -102,8 +100,8 @@ class BinanceClient:
         return _parse_response(response)
 
 
-def _flag(payload: dict[str, Any], name: str, *, required: bool = False) -> bool:
-    value = payload[name] if required else payload.get(name, False)
+def _flag(payload: dict[str, Any], name: str) -> bool:
+    value = payload[name]
     if not isinstance(value, bool):
         raise TypeError(name)
     return value
