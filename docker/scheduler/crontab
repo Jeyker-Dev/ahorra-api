@@ -1,3 +1,4 @@
 0 9,13,17,21 * * * python scripts/fetch_rates.py --kind bcv
 0 * * * * python scripts/fetch_rates.py --kind usdt
 30 0 * * * python scripts/generate_income_occurrences.py
+*/5 * * * * python scripts/sync_binance.py

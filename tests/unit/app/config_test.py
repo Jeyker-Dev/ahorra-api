@@ -169,3 +169,19 @@ def test_env_example_lists_all_documented_variables() -> None:
         "INCOME_HORIZON_MONTHS",
     }
     assert expected_keys.issubset(keys)
+
+
+def test_binance_encryption_key_is_optional_and_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_settings_env(monkeypatch)
+    monkeypatch.delenv("BINANCE_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv("DATABASE_URL", VALID_DATABASE_URL)
+    monkeypatch.setenv("JWT_SECRET", VALID_JWT_SECRET)
+
+    assert Settings(_env_file=None).binance_encryption_key is None
+
+    monkeypatch.setenv("BINANCE_ENCRYPTION_KEY", "some-fernet-key")
+    settings = Settings(_env_file=None)
+
+    assert settings.binance_encryption_key is not None
+    assert settings.binance_encryption_key.get_secret_value() == "some-fernet-key"
+    assert "some-fernet-key" not in repr(settings)

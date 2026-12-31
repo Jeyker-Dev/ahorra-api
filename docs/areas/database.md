@@ -193,6 +193,10 @@ Decisión de base: ADR-003.
 | `created_at` | `TIMESTAMPTZ` | UTC |
 | `updated_at` | `TIMESTAMPTZ` | UTC |
 
+### `binance_connections`
+
+Como máximo una fila (índice único `uq_binance_connections_single` sobre una constante). `api_key_encrypted` y `api_secret_encrypted` son `TEXT` con tokens Fernet; nunca se guardan en claro. `account_id` referencia `accounts.id` (`ON DELETE RESTRICT`). `last_synced_at` y `last_error` (nullable) reflejan la última sincronización. `DELETE /binance/connection` borra la fila; la cuenta y sus saldos se conservan. No participa en sync.
+
 ### `sync_tombstones`
 
 | Columna | Tipo | Reglas |

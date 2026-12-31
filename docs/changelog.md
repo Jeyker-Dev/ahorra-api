@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30
+
+- **Binance de solo lectura**: dominio `binance/` con `PUT|GET|DELETE /binance/connection`, clave y secreto cifrados con Fernet (`BINANCE_ENCRYPTION_KEY`, dependencia `cryptography`), verificación al conectar de que la clave es de solo lectura y con restricción de IP, tabla `binance_connections` (migración `a7d3c91e5b24`) y `scripts/sync_binance.py` en el `scheduler` cada 5 minutos, que guarda el saldo USDT (`free` + `locked`) en `usd` como un saldo más de la cuenta `binance`. No se implementa ningún endpoint de retiro, transferencia ni trading.
+
 ## 2026-12-22
 
 - **Fase 3 P3 (Compras) — Rechazar cierre de plantillas (S8)**: `POST /shopping/lists/{list_id}/close` ahora lanza `TemplateNotClosable` (`409`) si la lista tiene `is_template = true`, dejándola abierta y sin crear gasto (el chequeo corre después de `deleted_at` y antes de `status == closed` / `NothingBought`).

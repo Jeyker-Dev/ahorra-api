@@ -14,6 +14,9 @@ from app.accounts.errors import (
 from app.auth.api import router as auth_router
 from app.auth.errors import InvalidCredentials, InvalidRefreshToken, RefreshTokenReused
 from app.auth.passwords import PasswordHasher
+from app.binance.api import router as binance_router
+from app.binance.client import build_binance_http_client
+from app.binance.errors import BinanceKeyNotAllowed, BinanceNotConfigured, BinanceRequestFailed
 from app.clock import Clock, SystemClock
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory
@@ -243,6 +246,16 @@ def _register_account_error_handlers(application: FastAPI) -> None:
         application.add_exception_handler(exc_type, _make_detail_handler(status_code))
 
 
+def _register_binance_error_handlers(application: FastAPI) -> None:
+    mappings: tuple[tuple[type[Exception], int], ...] = (
+        (BinanceNotConfigured, status.HTTP_503_SERVICE_UNAVAILABLE),
+        (BinanceKeyNotAllowed, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        (BinanceRequestFailed, status.HTTP_502_BAD_GATEWAY),
+    )
+    for exc_type, status_code in mappings:
+        application.add_exception_handler(exc_type, _make_detail_handler(status_code))
+
+
 def _register_sync_error_handlers(application: FastAPI) -> None:
     application.add_exception_handler(
         InvalidSyncCursor,
@@ -264,12 +277,14 @@ def create_app(
         session_factory = create_session_factory(engine)
         bcv_client = build_bcv_http_client()
         default_client = build_default_http_client()
+        binance_client = build_binance_http_client()
 
         application.state.settings = resolved_settings
         application.state.clock = resolved_clock
         application.state.password_hasher = PasswordHasher()
         application.state.engine = engine
         application.state.session_factory = session_factory
+        application.state.binance_http_client = binance_client
         application.state.rate_sources = RateSources(
             bcv_html=BcvHtmlSource(bcv_client),
             dolarapi=DolarApiSource(default_client),
@@ -281,6 +296,7 @@ def create_app(
         finally:
             await bcv_client.aclose()
             await default_client.aclose()
+            await binance_client.aclose()
             await engine.dispose()
 
     application = FastAPI(title="Ahorra API", lifespan=lifespan)
@@ -293,6 +309,7 @@ def create_app(
     _register_shopping_error_handlers(application)
     _register_goal_error_handlers(application)
     _register_account_error_handlers(application)
+    _register_binance_error_handlers(application)
     _register_sync_error_handlers(application)
     application.include_router(health_router)
     application.include_router(auth_router)
@@ -304,6 +321,7 @@ def create_app(
     application.include_router(shopping_router)
     application.include_router(goals_router)
     application.include_router(accounts_router)
+    application.include_router(binance_router)
     application.include_router(sync_router)
     return application
 
